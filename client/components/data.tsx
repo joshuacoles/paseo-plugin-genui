@@ -41,17 +41,24 @@ export function Table({ props }: { props: Props }) {
   });
   const rows = list(props.rows);
   const feedback = useItemFeedback(`table:${propsKey(props.rows)}`, { comments: props.comments === true, editable: false });
+  // Native sizes flex cells from each row's content, so columns get an explicit width.
+  const [viewport, setViewport] = useState<number | null>(null);
+  const available = (viewport ?? 0) - StyleSheet.hairlineWidth * 2;
+  const columnWidth = Math.max(110, available / Math.max(1, columns.length));
 
   return (
     <InTableContext.Provider value={true}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={!compact}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={!compact}
+        onLayout={(event) => setViewport(event.nativeEvent.layout.width)}
+      >
         <View
           style={{
             borderRadius: 8,
             borderWidth: StyleSheet.hairlineWidth,
             borderColor: theme.colors.border,
             overflow: "hidden",
-            minWidth: "100%",
           }}
         >
           <View
@@ -65,7 +72,7 @@ export function Table({ props }: { props: Props }) {
             {columns.map((col, idx) => (
               <View
                 key={`${col}:${idx}`}
-                style={{ flex: 1, minWidth: 110, paddingHorizontal: 10, paddingVertical: 8 }}
+                style={{ width: columnWidth, paddingHorizontal: 10, paddingVertical: 8 }}
               >
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
                   {col}
@@ -90,13 +97,13 @@ export function Table({ props }: { props: Props }) {
                   borderTopColor: theme.colors.border,
                 }}
               >
-              <View style={{ flexDirection: "row", alignItems: "center" }}>
+              <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
                 {columns.map((_, cIdx) => {
                   const cell = cells[cIdx];
                   return (
                     <View
                       key={cIdx}
-                      style={{ flex: 1, minWidth: 110, paddingHorizontal: 10, paddingVertical: 8 }}
+                      style={{ width: columnWidth, paddingHorizontal: 10, paddingVertical: 8 }}
                     >
                       {isNode(cell) ? (
                         <RenderNode node={cell} />
