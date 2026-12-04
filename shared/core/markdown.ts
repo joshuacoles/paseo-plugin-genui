@@ -1548,7 +1548,8 @@ function findingsMarkdown(items: Value | undefined, title: string): string {
     const url = item.url === null ? null : webUrl(item.url, ["https:", "http:"]);
     const rule = item.rule === null ? "" : ` (${url === null ? `\`${item.rule}\`` : link(item.rule, url)})`;
     const status = item.status === null ? "" : ` — _${escapeProse(statusSentence(item))}_`;
-    return `- ${where}${severityLabel(item.severity, scale)}: ${escapeProse(item.title)}${rule}${status}`;
+    const id = item.id === null ? "" : `**${escapeProse(item.id)}** `;
+    return `- ${id}${where}${severityLabel(item.severity, scale)}: ${escapeProse(item.title)}${rule}${status}`;
   });
   return paragraphs([header, verdictLine, statuses, lines.join("\n"), moreLine(lines.length, sorted.length, "finding")]);
 }

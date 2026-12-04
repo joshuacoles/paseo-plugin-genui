@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { fixAllRequest, fixThisMessage, fixView, readFindings, severitySummary, type FindingsReport } from "./findings";
+import {
+  fixAllRequest,
+  fixThisMessage,
+  fixView,
+  readFindings,
+  selectionMessage,
+  severitySummary,
+  type FindingsReport,
+} from "./findings";
 import type { Value } from "./types";
 
 function report(items: Value): FindingsReport {
@@ -22,8 +30,8 @@ describe("fixAllRequest", () => {
     expect(message).toBe(
       [
         "Fix all 2 open findings (1 high, 1 low):",
-        "- a.ts:3 high: Still broken",
-        "- low: Handed over — deferred to shared shell",
+        "- F1 a.ts:3 high: Still broken",
+        "- F5 low: Handed over — deferred to shared shell",
       ].join("\n"),
     );
   });
@@ -45,12 +53,12 @@ describe("fixThisMessage", () => {
       verdict: "fix-required",
       findings: [{ severity: "P1", area: "input", issue: "Escape leaves the game paused", fix: "Resume on drawer close." }],
     }).findings;
-    expect(fixThisMessage(item!)).toBe("Fix Escape leaves the game paused (input). Suggested fix: Resume on drawer close.");
+    expect(fixThisMessage(item!)).toBe("Fix F1: Escape leaves the game paused (input). Suggested fix: Resume on drawer close.");
   });
 
   it("leaves code fixes out of the message", () => {
     const [item] = report([{ severity: "high", title: "Off by one", file: "a.ts", line: 1, fix: "i <= n" }]).findings;
-    expect(fixThisMessage(item!)).toBe("Fix Off by one at a.ts:1");
+    expect(fixThisMessage(item!)).toBe("Fix F1: Off by one at a.ts:1");
   });
 });
 
@@ -93,5 +101,40 @@ describe("fixView", () => {
         ],
       }),
     ).toEqual({ kind: "code", code: 'Replace 1:7–1:9 with "==="\nInsert at offset 4 "!"\nDelete 2:1–2:4' });
+  });
+});
+
+describe("finding ids", () => {
+  it("numbers findings F1, F2… in report order when none has an id", () => {
+    const ids = report([{ severity: "low", title: "a" }, { severity: "high", title: "b" }]).findings.map((item) => item.id);
+    expect(ids).toEqual(["F1", "F2"]);
+  });
+
+  it("keeps the ids it is given, fills the gaps around them and splits duplicates", () => {
+    const ids = report([
+      { id: "F2", severity: "low", title: "a" },
+      { severity: "low", title: "b" },
+      { id: "SEC-1", severity: "high", title: "c" },
+      { id: "SEC-1", severity: "high", title: "d" },
+      { severity: "low", title: "e" },
+    ]).findings.map((item) => item.id);
+    expect(ids).toEqual(["F2", "F1", "SEC-1", "SEC-1-2", "F3"]);
+  });
+
+  it("numbers a review's findings and a tool's report too", () => {
+    expect(report({ verdict: "ship", findings: [{ severity: "P2", issue: "x" }] }).findings[0]!.id).toBe("F1");
+    expect(report("src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.").findings[0]!.id).toBe("F1");
+  });
+});
+
+describe("selectionMessage", () => {
+  it("lists the selected findings by id", () => {
+    const { findings, scale } = report([
+      { id: "R1", severity: "high", title: "Null deref", file: "a.ts", line: 4 },
+      { id: "R2", severity: "low", title: "Typo" },
+    ]);
+    expect(selectionMessage(findings, scale)).toBe("Selected findings (2):\n- R1 a.ts:4 high: Null deref\n- R2 low: Typo");
+    expect(selectionMessage(findings.slice(1), scale)).toBe("Selected finding:\n- R2 low: Typo");
+    expect(selectionMessage([], scale)).toBeNull();
   });
 });

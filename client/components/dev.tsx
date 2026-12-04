@@ -21,6 +21,7 @@ import {
   isResolved,
   needsFix,
   readFindings,
+  selectionMessage,
   severityLabel,
   severitySummary,
   sortFindings,
@@ -50,6 +51,7 @@ import { ErrorLine } from "../node-renderer";
 import { propsKey, toneColor, usePersistedState, useUiRuntime } from "../runtime";
 import { Code, Diff } from "./data";
 import { useItemFeedback } from "./feedback";
+import { CheckBox } from "./inputs";
 
 export function Logs({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
@@ -256,18 +258,35 @@ const FINDINGS_SHOWN = 30;
 
 type ItemFeedback = ReturnType<typeof useItemFeedback>;
 
+function acceptIds(stored: unknown): string[] | null {
+  return Array.isArray(stored) && stored.every((id) => typeof id === "string") ? stored : null;
+}
+
 export function Findings({ props }: { props: Props }) {
-  const { theme, run } = useUiRuntime();
+  const { theme, run, setQueued, queued, answer, superseded } = useUiRuntime();
   const parsed = useMemo(() => readFindings(props.items), [props.items]);
   const title = optionalText(props.title);
-  const feedback = useItemFeedback(`findings:${propsKey(props.items)}`, {
-    comments: props.comments === true,
+  const scope = `findings:${propsKey(props.items)}`;
+  // Comments are on unless the spec turns them off: findings are what a reply argues about.
+  const feedback = useItemFeedback(scope, {
+    comments: props.comments !== false,
     editable: props.editable === true,
   });
   const [showAll, setShowAll] = useState(false);
+  const [selected, setSelected] = usePersistedState<string[]>(`${scope}:selected`, [], acceptIds);
   const ordered = useMemo(() => (parsed.ok ? sortFindings(parsed.report.findings) : []), [parsed]);
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { report } = parsed;
+  const selectable = !answer && !superseded;
+  const chosen = report.findings.filter((item) => item.id !== null && selected.includes(item.id));
+
+  // The selection rides along with the reply as a list of ids, so the next message can refer to them.
+  const select = (ids: string[]) => {
+    setSelected(ids);
+    const items = report.findings.filter((item) => item.id !== null && ids.includes(item.id));
+    setQueued(`${scope}:selection`, selectionMessage(items, report.scale));
+  };
+  const toggle = (id: string) => select(selected.includes(id) ? selected.filter((each) => each !== id) : [...selected, id]);
 
   const openCount = report.findings.filter(needsFix).length;
   const fixAll = openCount > 1 ? fixAllRequest(report) : null;
@@ -309,10 +328,57 @@ export function Findings({ props }: { props: Props }) {
         <Text style={{ color: toneColor(theme, verdict.tone), fontSize: 12.5, fontWeight: "600" }}>{verdict.text}</Text>
       ) : null}
       {statuses !== "" ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{statuses}</Text> : null}
+      {chosen.length > 0 ? (
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 10,
+            paddingVertical: 6,
+            borderRadius: 8,
+            backgroundColor: theme.colors.surface1,
+          }}
+        >
+          <Text style={{ color: theme.colors.foreground, fontSize: 12, flex: 1 }}>
+            {chosen.length} selected: {chosen.map((item) => item.id).join(", ")}
+            {selectable && queued(`${scope}:selection`) !== null ? (
+              <Text style={{ color: theme.colors.foregroundMuted }}> · added to your reply</Text>
+            ) : null}
+          </Text>
+          {selectable ? (
+            <>
+              <Pressable
+                onPress={() => void run([{ kind: "action", type: "send", text: `Fix ${chosen.length === 1 ? "this finding" : "these findings"}.` }])}
+                style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6, backgroundColor: theme.colors.accent }}
+              >
+                <Text style={{ color: theme.colors.accentForeground, fontSize: 11.5, fontWeight: "600" }}>
+                  Fix selected
+                </Text>
+              </Pressable>
+              <Pressable onPress={() => select([])} style={{ paddingHorizontal: 6, paddingVertical: 4 }}>
+                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>Clear</Text>
+              </Pressable>
+            </>
+          ) : null}
+        </View>
+      ) : null}
       {shown.map((item) => {
         // Feedback is keyed by the finding's place in the report, so sorting doesn't move a comment.
         const index = report.findings.indexOf(item);
-        return <FindingCard key={index} item={item} index={index} scale={report.scale} feedback={feedback} />;
+        const id = item.id;
+        return (
+          <FindingCard
+            key={index}
+            item={item}
+            index={index}
+            scale={report.scale}
+            feedback={feedback}
+            selected={id !== null && selected.includes(id)}
+            onToggle={selectable && id !== null ? () => toggle(id) : null}
+          />
+        );
       })}
       {hidden > 0 ? (
         <Pressable onPress={() => setShowAll(true)} style={{ paddingVertical: 4 }}>
@@ -339,11 +405,16 @@ function FindingCard({
   index,
   scale,
   feedback,
+  selected,
+  onToggle,
 }: {
   item: Finding;
   index: number;
   scale: SeverityScale;
   feedback: ItemFeedback;
+  selected: boolean;
+  /** Null once the block is answered: the selection then only shows what was sent. */
+  onToggle: (() => void) | null;
 }) {
   const { theme, run, openFile } = useUiRuntime();
   const loc = findingLocation(item);
@@ -364,15 +435,44 @@ function FindingCard({
       style={{
         borderRadius: 8,
         borderWidth: StyleSheet.hairlineWidth,
-        borderColor: theme.colors.border,
+        borderColor: selected ? theme.colors.accent : theme.colors.border,
         backgroundColor: theme.colors.surface2,
         padding: 10,
         gap: 6,
-        opacity: isResolved(item) ? 0.6 : 1,
+        opacity: isResolved(item) && !selected ? 0.6 : 1,
       }}
     >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>{shown.title}</Text>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: selected, disabled: onToggle === null }}
+          accessibilityLabel={`Select ${item.id ?? item.title}`}
+          disabled={onToggle === null}
+          onPress={onToggle ?? undefined}
+          hitSlop={8}
+          style={{ flexDirection: "row", alignItems: "center", gap: 8, flex: 1 }}
+        >
+          <CheckBox checked={selected} />
+          {item.id !== null ? (
+            <Text
+              selectable
+              style={{
+                color: theme.colors.foreground,
+                fontFamily: "monospace",
+                fontSize: 11.5,
+                fontWeight: "700",
+                paddingHorizontal: 5,
+                paddingVertical: 1,
+                borderRadius: 4,
+                overflow: "hidden",
+                backgroundColor: theme.colors.surface1,
+              }}
+            >
+              {item.id}
+            </Text>
+          ) : null}
+          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>{shown.title}</Text>
+        </Pressable>
         <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
           {severityLabel(item.severity, scale)}
         </Text>
@@ -423,7 +523,7 @@ function FindingCard({
       <FindingFix item={item} />
       {feedback.controls(
         index,
-        `finding "${item.title}"`,
+        item.id === null ? `finding "${item.title}"` : `finding ${item.id} "${item.title}"`,
         original,
         needsFix(item) ? (
           <Pressable

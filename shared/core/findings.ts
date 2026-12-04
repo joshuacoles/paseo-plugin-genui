@@ -754,7 +754,37 @@ function fromBiome(diagnostics: readonly Value[]): FindingsReport {
 // ---------------------------------------------------------------------------
 
 /** The findings `value` describes: a list, or one of the tool outputs above. */
+/**
+ * Findings from a list, a review or a tool's report, each with an id to talk
+ * about it by: its own (a duplicate gets `-2`), else `F1`, `F2`… in report order.
+ */
 export function readFindings(value: Value | undefined): FindingsResult {
+  const read = readReport(value);
+  return read.ok ? { ok: true, report: { ...read.report, findings: withIds(read.report.findings) } } : read;
+}
+
+function withIds(findings: readonly Finding[]): Finding[] {
+  const given = findings.map((item) => item.id?.trim() || null);
+  const reserved = new Set(given.filter((id): id is string => id !== null));
+  const taken = new Set<string>();
+  let next = 0;
+  return findings.map((item, index) => {
+    let id = given[index] ?? null;
+    if (id !== null && taken.has(id)) {
+      let n = 2;
+      while (taken.has(`${id}-${n}`) || reserved.has(`${id}-${n}`)) n++;
+      id = `${id}-${n}`;
+    }
+    if (id === null) {
+      do id = `F${++next}`;
+      while (taken.has(id) || reserved.has(id));
+    }
+    taken.add(id);
+    return id === item.id ? item : { ...item, id };
+  });
+}
+
+function readReport(value: Value | undefined): FindingsResult {
   if (typeof value === "string") {
     if (!isTscText(value)) return { ok: false, error: `${SHAPE_HINT}; this text has no "file(line,col): error TS…" lines` };
     return { ok: true, report: fromTsc(value) };
@@ -782,7 +812,7 @@ export function readFindings(value: Value | undefined): FindingsResult {
   for (const key of ["findings", "items", "issues"]) {
     const items = object[key];
     if (!Array.isArray(items)) continue;
-    const read = readFindings(items);
+    const read = readReport(items);
     return !read.ok || review === null ? read : { ok: true, report: { ...read.report, review } };
   }
   // A verdict without findings: a clean review.
@@ -1036,13 +1066,35 @@ export function fixThisMessage(item: Finding, path: string | null = item.file): 
   const rule = item.rule === null ? "" : ` (${item.rule})`;
   const where = findingLocation(item, path);
   const deferred = item.status === "deferred" ? ` — deferred to ${item.owner ?? "another owner"}` : "";
+  const id = item.id === null ? "" : `${item.id}: `;
   const proposal =
     item.fix?.kind === "proposal" && item.fix.text.length <= PROPOSAL_IN_MESSAGE ? `. Suggested fix: ${item.fix.text}` : "";
-  return `Fix ${title}${rule}${where === "" ? "" : ` at ${where}`}${deferred}${proposal}`;
+  return `Fix ${id}${title}${rule}${where === "" ? "" : ` at ${where}`}${deferred}${proposal}`;
 }
 
 /** The longest reviewer proposal "Fix this" quotes; a longer one the agent reads from its own review. */
 const PROPOSAL_IN_MESSAGE = 300;
+
+/** `- F3 a.ts:12 high: Title (rule) — deferred to X`: one finding in a message. */
+export function findingLine(item: Finding, scale: SeverityScale, path: string | null = item.file): string {
+  const id = item.id === null ? "" : `${item.id} `;
+  const where = findingLocation(item, path);
+  const rule = item.rule === null ? "" : ` (${item.rule})`;
+  const deferred = item.status === "deferred" ? ` — deferred to ${item.owner ?? "another owner"}` : "";
+  return `- ${id}${where === "" ? "" : `${where} `}${severityLabel(item.severity, scale)}: ${item.title}${rule}${deferred}`;
+}
+
+/** What selecting findings adds to the reply: `Selected findings (2):` and a line each, in report order; null for none. */
+export function selectionMessage(findings: readonly Finding[], scale: SeverityScale): string | null {
+  if (findings.length === 0) return null;
+  const lines = findings.slice(0, FIX_ALL_LINES).map((item) => findingLine(item, scale));
+  const more = findings.length - lines.length;
+  return [
+    `Selected ${findings.length === 1 ? "finding" : `findings (${findings.length})`}:`,
+    ...lines,
+    ...(more > 0 ? [`… and ${more} more`] : []),
+  ].join("\n");
+}
 
 /** Findings listed in a "Fix all" message before "… and N more". */
 const FIX_ALL_LINES = 40;
@@ -1063,12 +1115,7 @@ export function fixAllMessage(
   const breakdown = SEVERITIES.filter((severity) => counts[severity] > 0)
     .map((severity) => severityCount(severity, scale, counts[severity]))
     .join(", ");
-  const lines = sorted.slice(0, FIX_ALL_LINES).map((item) => {
-    const where = findingLocation(item, path(item));
-    const rule = item.rule === null ? "" : ` (${item.rule})`;
-    const deferred = item.status === "deferred" ? ` — deferred to ${item.owner ?? "another owner"}` : "";
-    return `- ${where === "" ? "" : `${where} `}${severityLabel(item.severity, scale)}: ${item.title}${rule}${deferred}`;
-  });
+  const lines = sorted.slice(0, FIX_ALL_LINES).map((item) => findingLine(item, scale, path(item)));
   const more = sorted.length - lines.length;
   const open = hasLifecycle(sorted) ? "open " : "";
   const source = subject === null ? "" : ` from the ${subject} review`;
