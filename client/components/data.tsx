@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { percentages, pieSlices } from "../../shared/logic/chartMath";
+import { lineChartBody, luminance, SERIES_DARK, SERIES_LIGHT, squareSvg } from "../../shared/logic/svg-chart";
 import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -175,6 +176,8 @@ export function Chart({ props }: { props: Props }) {
 
   if (series.length === 0) return <ErrorLine message="Chart series is empty" />;
 
+  if (chartType === "line") return <SvgLineChart labels={labels} series={series} unit={unit} />;
+
   if (chartType === "pie" || chartType === "funnel") {
     const first = series[0]!;
     const slices = pieSlices(labels, first.values, 8);
@@ -332,6 +335,70 @@ export function Chart({ props }: { props: Props }) {
             </View>
           </View>
         ))}
+      </View>
+    </View>
+  );
+}
+
+/** Chart height in px; the width is the container's. */
+const LINE_CHART_HEIGHT = 200;
+
+/**
+ * A line chart drawn as SVG through the plugin Icon, which every platform's app can draw. Icon is
+ * square, so the SVG is width × width with the chart in its top LINE_CHART_HEIGHT px, and the box
+ * clips the rest.
+ */
+function SvgLineChart({ labels, series, unit }: { labels: string[]; series: ParsedSeries[]; unit: string }) {
+  const { theme } = useUiRuntime();
+  const [width, setWidth] = useState(0);
+  // Dark by the surface; by the ink when the surface isn't a hex colour.
+  const surfaceLight = luminance(theme.colors.surface1);
+  const dark = surfaceLight !== null ? surfaceLight < 0.4 : (luminance(theme.colors.foreground) ?? 0) > 0.5;
+  const palette = dark ? SERIES_DARK : SERIES_LIGHT;
+  // Fixed order, never cycled: past the palette, series aren't drawn rather than repainted.
+  const drawn = series.slice(0, palette.length).map((s, idx) => ({ name: s.name, values: s.values, color: palette[idx]! }));
+  const height = LINE_CHART_HEIGHT;
+  const svg = useMemo(() => {
+    if (width <= 0) return null;
+    const body = lineChartBody({
+      labels,
+      series: drawn,
+      width,
+      height,
+      inks: {
+        text: theme.colors.foreground,
+        muted: theme.colors.foregroundMuted,
+        grid: theme.colors.border,
+        axis: theme.colors.foregroundMuted,
+        surface: theme.colors.surface1,
+      },
+    });
+    return squareSvg(body, width);
+    // drawn is derived from series and palette.
+  }, [width, labels, series, dark, theme]);
+
+  return (
+    <View style={{ gap: 6 }}>
+      {drawn.length > 1 || unit ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+          {drawn.length > 1
+            ? drawn.map((s) => (
+                <View key={s.name} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View style={{ width: 12, height: 2, borderRadius: 1, backgroundColor: s.color }} />
+                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{s.name}</Text>
+                </View>
+              ))
+            : null}
+          {unit ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>({unit})</Text> : null}
+        </View>
+      ) : null}
+      <View
+        onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
+        style={{ height, overflow: "hidden" }}
+        accessibilityRole="image"
+        accessibilityLabel={`Line chart of ${drawn.map((s) => s.name).join(", ")} over ${labels.length} points`}
+      >
+        {svg !== null ? <Icon icon={{ svg }} size={width} /> : null}
       </View>
     </View>
   );
