@@ -255,6 +255,9 @@ export function Commits({ props }: { props: Props }) {
         {heading}
       </Text>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        {shown.some((c) => c.unrecorded) ? (
+          <Text style={{ color: theme.colors.statusWarning, fontWeight: "600" }}>@ has unrecorded edits · </Text>
+        ) : null}
         {position !== null ? `${position} · ` : ""}
         {count}
       </Text>
@@ -353,7 +356,11 @@ function CommitLine({ commit: c, jj, wrap }: { commit: CommitInfo; jj: boolean; 
         ) : (
           <Text style={{ color: theme.colors.foregroundMuted, fontStyle: "italic" }}>(no description)</Text>
         )}
-        {c.empty ? <Text style={{ color: theme.colors.foregroundMuted }}> · empty</Text> : null}
+        {/* "empty" is jj's last record; edits on disk since then make it wrong. */}
+        {c.empty && !c.unrecorded ? <Text style={{ color: theme.colors.foregroundMuted }}> · empty</Text> : null}
+        {c.unrecorded ? (
+          <Text style={{ color: theme.colors.statusWarning, fontWeight: "600" }}> · unrecorded edits</Text>
+        ) : null}
       </Text>
       <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, maxWidth: 160 }}>
         {c.author}
@@ -389,7 +396,7 @@ function CommitGraph({
         immutable: c.immutable === true,
         conflict: c.conflict === true,
         divergent: c.divergent === true,
-        empty: c.empty === true,
+        empty: c.empty === true && c.unrecorded !== true,
         current: c.workingCopy === true,
         // In git the checkout is the only working copy there is.
         workingCopies: c.workingCopies ?? (c.workingCopy ? ["HEAD"] : []),

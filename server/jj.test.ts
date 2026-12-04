@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -132,6 +132,33 @@ describe.skipIf(!hasJj)("jj workspaces", () => {
     expect(parent.ok && parent.files.map((f) => f.path)).toEqual(["f1"]);
     await readProjectCommits(paseo, agentId, null, true);
     expect(ops()).toBe(before);
+  });
+
+  it("marks @ when the disk differs from jj's record of it", async () => {
+    const dir = jjRepo();
+    writeFileSync(join(dir, ".gitignore"), "ignored/\n");
+    jj(dir, "status");
+    const wcOf = async () => {
+      const { paseo, agentId } = paseoAt(dir);
+      const commits = await readProjectCommits(paseo, agentId);
+      if (!commits.ok) throw new Error(commits.message);
+      return commits.commits.find((c) => c.workingCopy)!;
+    };
+    // Just recorded: nothing unrecorded, and an ignored file doesn't count.
+    mkdirSync(join(dir, "ignored"));
+    writeFileSync(join(dir, "ignored", "x"), "x");
+    expect((await wcOf()).unrecorded).toBeUndefined();
+    // A recorded file edited, a new file, a recorded file deleted: each counts.
+    writeFileSync(join(dir, "f2"), "two\nmore\n");
+    expect((await wcOf()).unrecorded).toBe(true);
+    jj(dir, "status");
+    writeFileSync(join(dir, "f5"), "five\n");
+    expect((await wcOf()).unrecorded).toBe(true);
+    jj(dir, "status");
+    rmSync(join(dir, "f1"));
+    expect((await wcOf()).unrecorded).toBe(true);
+    jj(dir, "status");
+    expect((await wcOf()).unrecorded).toBeUndefined();
   });
 
   it("says what jj said about a revset that doesn't resolve", async () => {

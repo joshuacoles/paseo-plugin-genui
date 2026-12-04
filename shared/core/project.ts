@@ -240,6 +240,8 @@ export interface CommitInfo {
   readonly divergent?: boolean;
   /** jj: the workspaces whose working copy it is. */
   readonly workingCopies?: readonly string[];
+  /** jj: this is @ and the files on disk differ from what jj last recorded for it. */
+  readonly unrecorded?: boolean;
 }
 
 export interface CommitsView {

@@ -2,7 +2,9 @@
 // you go, so "uncommitted" means the working-copy change `@`, git's HEAD is
 // detached, and revisions are revsets.
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { readUntracked } from "./untracked";
 import { promisify } from "node:util";
 import {
@@ -23,9 +25,9 @@ const execFileAsync = promisify(execFile);
 
 type Run = { ok: true; stdout: string } | { ok: false; error: string; missing: boolean };
 
-async function run(command: string, cwd: string, args: readonly string[]): Promise<Run> {
+async function run(command: string, cwd: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<Run & { code?: number }> {
   try {
-    const { stdout } = await execFileAsync(command, [...args], { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 15_000 });
+    const { stdout } = await execFileAsync(command, [...args], { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 15_000, ...(env ? { env } : {}) });
     return { ok: true, stdout };
   } catch (cause) {
     const error = cause as { code?: unknown; stderr?: unknown; message?: unknown };
@@ -34,6 +36,7 @@ async function run(command: string, cwd: string, args: readonly string[]): Promi
       ok: false,
       error: stderr || (typeof error.message === "string" ? error.message : String(cause)),
       missing: error.code === "ENOENT",
+      ...(typeof error.code === "number" ? { code: error.code } : {}),
     };
   }
 }
@@ -327,6 +330,41 @@ export async function readJjChanges(
   };
 }
 
+/**
+ * Whether the files on disk differ from what jj last recorded for `commit` (this workspace's @):
+ * edits jj will pick up on its next snapshot. Compared through a throwaway git index holding the
+ * commit's tree, so neither jj nor the repository's own index is touched. Null when git can't say.
+ */
+export async function unrecordedEdits(cwd: string, commit: string): Promise<boolean | null> {
+  const dir = await mkdtemp(path.join(tmpdir(), "genui-index-"));
+  const index = path.join(dir, "index");
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  try {
+    // Start from a copy of the workspace's own index: `read-tree --reset` keeps its cached file
+    // stats wherever the content matches, so git hashes only what changed rather than every file.
+    // (Not `-m`: it refuses when a file differs from its index entry, as jj's intent-to-add entries
+    // for new files do once they are edited.)
+    const own = await run("git", cwd, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+    const seeded = own.ok && (await copyFile(own.stdout.trim(), index).then(() => true, () => false));
+    let read = await run("git", cwd, ["read-tree", ...(seeded ? ["--reset"] : []), commit], env);
+    if (!read.ok && seeded) {
+      // Without the cache: slower, every file hashed, but always possible.
+      await rm(index, { force: true });
+      read = await run("git", cwd, ["read-tree", commit], env);
+    }
+    if (!read.ok) return null;
+    // Exit 1: a recorded file differs on disk or is gone.
+    const diff = await run("git", cwd, ["diff", "--quiet", commit, "--"], env);
+    if (!diff.ok) return diff.code === 1 ? true : null;
+    // Files on disk the commit doesn't have, ignored ones left out as jj leaves them.
+    const others = await run("git", cwd, ["ls-files", "--others", "--exclude-standard", "-z"], env);
+    if (!others.ok) return null;
+    return others.stdout !== "";
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 export async function readJjCommits(cwd: string, revs: string | null, graph: boolean): Promise<CommitsResult> {
   const revset = revs ?? "trunk()..@";
   const log = await runJj(cwd, [
@@ -335,7 +373,11 @@ export async function readJjCommits(cwd: string, revs: string | null, graph: boo
   ]);
   if (!log.ok) return jjFailure(log);
   const commits = parseLog(log.stdout);
-  const kept = commits.slice(0, MAX_COMMITS);
+  const listed = commits.slice(0, MAX_COMMITS);
+  // jj's record of @ is from its last snapshot; say when the disk has moved on since.
+  const wcIndex = listed.findIndex((c) => c.workingCopy);
+  const unrecorded = wcIndex === -1 ? null : await unrecordedEdits(cwd, listed[wcIndex]!.sha);
+  const kept = unrecorded === true ? listed.map((c, i) => (i === wcIndex ? { ...c, unrecorded: true } : c)) : listed;
 
   const [base, bookmarks, head, behind] = await Promise.all([
     trunkName(cwd),
