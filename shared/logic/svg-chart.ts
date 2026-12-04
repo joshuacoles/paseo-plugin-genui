@@ -708,7 +708,8 @@ export function gaugeBody(
   const cx = width / 2;
   const cy = radius + stroke / 2 + 2;
   const ratio = Math.min(1, Math.max(0, (value - min) / (max - min || 1)));
-  const parts = [`<path d="${arcPath(cx, cy, radius, 0, 1)}" fill="none" stroke="${inks.grid}" stroke-width="${stroke}" stroke-linecap="round"/>`];
+  // The track in a faint muted ink: a theme's grid colour can sit almost on its card colour.
+  const parts = [`<path d="${arcPath(cx, cy, radius, 0, 1)}" fill="none" stroke="${inks.muted}" stroke-opacity="0.22" stroke-width="${stroke}" stroke-linecap="round"/>`];
   if (ratio > 0) parts.push(`<path d="${arcPath(cx, cy, radius, 0, ratio)}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"/>`);
   const big = Math.round(Math.min(30, width / 7));
   parts.push(`<text x="${n(cx)}" y="${n(cy - 2)}" font-size="${big}" font-weight="700" fill="${inks.text}" text-anchor="middle">${escapeXml(format(value))}</text>`);

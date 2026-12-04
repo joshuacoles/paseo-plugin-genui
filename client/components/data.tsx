@@ -881,7 +881,8 @@ export function Gauge({ props }: { props: Props }) {
   const t = tone(props.tone);
   const color = toneColor(theme, t === "neutral" ? "info" : t);
   const [room, setRoom] = useState(0);
-  const width = Math.min(260, Math.floor(room));
+  // A dial reads at a glance; past 200px it only takes room from what is beside it.
+  const width = Math.min(200, Math.floor(room));
 
   return (
     <View
