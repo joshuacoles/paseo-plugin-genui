@@ -1,4 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
+import type { Value } from "../../shared/core/types";
 import { Icon, ScrollView as PanelAwareScrollView, copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { InlineMarkdown } from "../markdown";
 import React, { useCallback, useMemo, useState } from "react";
@@ -33,24 +34,46 @@ import {
 import { ErrorLine, RenderNode } from "../node-renderer";
 import { InTableContext, propsKey, toneColor, usePersistedState, useUiRuntime } from "../runtime";
 import { hasOwnNumber } from "../../shared/logic/reply";
+import { cellText, nextSort, numericColumns, sortedOrder, type SortDirection } from "../../shared/logic/table-logic";
 import { useItemFeedback } from "./feedback";
 
 export function Table({ props }: { props: Props }) {
   const { theme, compact } = useUiRuntime();
-  const columns = list(props.columns).map((col) => {
+  // A column is a name, or {key, label}: rows that are objects are read by the key.
+  const columnSpecs = list(props.columns).map((col) => {
     const rec = asRecord(col);
-    return rec ? text(rec.label ?? rec.key) : text(col);
+    return rec ? { key: text(rec.key ?? rec.label), label: text(rec.label ?? rec.key) } : { key: text(col), label: text(col) };
   });
-  const rows = list(props.rows);
+  const columns = columnSpecs.map((col) => col.label);
+  const rawRows = list(props.rows);
   const feedback = useItemFeedback(`table:${propsKey(props.rows)}`, { comments: props.comments === true, editable: false });
+  const [sort, setSort] = useState<{ column: number; direction: SortDirection } | null>(null);
   // Native sizes flex cells from each row's content, so columns get an explicit width.
   const [viewport, setViewport] = useState<number | null>(null);
   const available = (viewport ?? 0) - StyleSheet.hairlineWidth * 2;
   const columnWidth = Math.max(110, available / Math.max(1, columns.length));
 
+  const rows = useMemo(
+    () =>
+      rawRows.map((row) => {
+        const rec = asRecord(row);
+        return Array.isArray(row) ? row : rec ? columnSpecs.map((c) => rec[c.key] ?? null) : [row];
+      }),
+    // columnSpecs follows props.columns.
+    [rawRows, props.columns],
+  );
+  const isText = (value: unknown) => !isNode(value as Value);
+  const numeric = useMemo(() => numericColumns(rows, columns.length, isText), [rows, columns.length]);
+  const order = useMemo(
+    () => (sort === null ? rows.map((_, i) => i) : sortedOrder(rows, sort.column, sort.direction, numeric[sort.column] ?? false, isText)),
+    [rows, sort, numeric],
+  );
+  // Sorting only makes sense with more than one row.
+  const sortable = rows.length > 1;
+
   return (
     <InTableContext.Provider value={true}>
-      <ScrollView
+      <PanelAwareScrollView
         horizontal
         showsHorizontalScrollIndicator={!compact}
         onLayout={(event) => setViewport(event.nativeEvent.layout.width)}
@@ -71,59 +94,77 @@ export function Table({ props }: { props: Props }) {
               borderBottomColor: theme.colors.border,
             }}
           >
-            {columns.map((col, idx) => (
-              <View
-                key={`${col}:${idx}`}
-                style={{ width: columnWidth, paddingHorizontal: 10, paddingVertical: 8 }}
-              >
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600" }}>
-                  {col}
-                </Text>
-              </View>
-            ))}
+            {columns.map((col, idx) => {
+              const sorted = sort?.column === idx ? sort.direction : null;
+              const right = numeric[idx] === true;
+              return (
+                <Pressable
+                  key={`${col}:${idx}`}
+                  disabled={!sortable}
+                  accessibilityRole={sortable ? "button" : undefined}
+                  accessibilityLabel={sortable ? `Sort by ${col}${sorted ? `, sorted ${sorted === "asc" ? "ascending" : "descending"}` : ""}` : undefined}
+                  onPress={() => setSort((current) => nextSort(current, idx))}
+                  style={{
+                    width: columnWidth,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8,
+                    flexDirection: right ? "row-reverse" : "row",
+                    alignItems: "center",
+                    gap: 4,
+                  }}
+                >
+                  <Text style={{ color: sorted ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12, fontWeight: "600", textAlign: right ? "right" : "left", flexShrink: 1 }}>
+                    {col}
+                  </Text>
+                  {sorted ? <Icon name={sorted === "asc" ? "ArrowUp" : "ArrowDown"} size={12} color={theme.colors.foreground} /> : null}
+                </Pressable>
+              );
+            })}
           </View>
-          {rows.map((row, rIdx) => {
-            const rec = asRecord(row);
-            const cells = Array.isArray(row)
-              ? row
-              : rec
-                ? columns.map((c) => rec[c] ?? null)
-                : [row];
-            const first = isNode(cells[0]) ? "" : text(cells[0]);
+          {order.map((rIdx, position) => {
+            const cells = rows[rIdx]!;
+            const first = isNode(cells[0] as Value) ? "" : text(cells[0] as Value);
+            // Comments stay with their row however it's sorted: keyed by its place in the spec.
             const controls = feedback.controls(rIdx, `row ${rIdx + 1}${first ? ` (${first})` : ""}`, {});
             return (
               <View
                 key={rIdx}
                 style={{
-                  borderTopWidth: rIdx === 0 ? 0 : StyleSheet.hairlineWidth,
+                  borderTopWidth: position === 0 ? 0 : StyleSheet.hairlineWidth,
                   borderTopColor: theme.colors.border,
                 }}
               >
-              <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
-                {columns.map((_, cIdx) => {
-                  const cell = cells[cIdx];
-                  return (
-                    <View
-                      key={cIdx}
-                      style={{ width: columnWidth, paddingHorizontal: 10, paddingVertical: 8 }}
-                    >
-                      {isNode(cell) ? (
-                        <RenderNode node={cell} />
-                      ) : (
-                        <Text selectable style={{ color: theme.colors.foreground, fontSize: 12.5 }}>
-                          {text(cell)}
-                        </Text>
-                      )}
-                    </View>
-                  );
-                })}
-              </View>
-              {controls ? <View style={{ paddingHorizontal: 10, paddingBottom: 8 }}>{controls}</View> : null}
+                <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+                  {columns.map((_, cIdx) => {
+                    const cell = cells[cIdx] as Value;
+                    const right = numeric[cIdx] === true;
+                    return (
+                      <View key={cIdx} style={{ width: columnWidth, paddingHorizontal: 10, paddingVertical: 8 }}>
+                        {isNode(cell) ? (
+                          <RenderNode node={cell} />
+                        ) : (
+                          <Text
+                            selectable
+                            style={{
+                              color: theme.colors.foreground,
+                              fontSize: 12.5,
+                              textAlign: right ? "right" : "left",
+                              ...(right ? { fontVariant: ["tabular-nums"] as const } : {}),
+                            }}
+                          >
+                            {cellText(cell)}
+                          </Text>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+                {controls ? <View style={{ paddingHorizontal: 10, paddingBottom: 8 }}>{controls}</View> : null}
               </View>
             );
           })}
         </View>
-      </ScrollView>
+      </PanelAwareScrollView>
     </InTableContext.Provider>
   );
 }
