@@ -1,4 +1,4 @@
-import { Icon, copyText, useToast } from "@getpaseo/plugin/client/react-native";
+import { Icon, ScrollView as PanelAwareScrollView, copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { InlineMarkdown } from "../markdown";
 import React, { useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -480,10 +480,10 @@ function SvgLineChart({ labels, series, unit }: { labels: string[]; series: Pars
           {unit ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>({unit})</Text> : null}
         </View>
       ) : null}
-      <View
-        onLayout={(event) => setWidth(Math.floor(event.nativeEvent.layout.width))}
-        style={{ height, overflow: "hidden" }}
-        accessibilityRole="image"
+      <TouchOwner
+        onWidth={setWidth}
+        width={width}
+        height={height}
         accessibilityLabel={`Line chart of ${drawn.map((s) => s.name).join(", ")} over ${labels.length} points`}
       >
         {body === null
@@ -508,8 +508,57 @@ function SvgLineChart({ labels, series, unit }: { labels: string[]; series: Pars
         >
           {readout}
         </View>
-      </View>
+      </TouchOwner>
     </View>
+  );
+}
+
+/**
+ * The chart's box. On a phone, a drag across the chart would also be read as Paseo's swipe to open
+ * the sidebar or a panel. Paseo's own horizontal ScrollView (the plugin SDK's) keeps the touches
+ * that start on it from those gestures, so on iOS and Android the chart sits in one, sized to the
+ * chart so it never scrolls; a vertical scroll still moves the chat.
+ */
+function TouchOwner({
+  onWidth,
+  width,
+  height,
+  accessibilityLabel,
+  children,
+}: {
+  onWidth(width: number): void;
+  width: number;
+  height: number;
+  accessibilityLabel: string;
+  children: React.ReactNode;
+}) {
+  const box = { width: width || "100%", height, overflow: "hidden" } as const;
+  if (Platform.OS === "web") {
+    return (
+      <View
+        onLayout={(event) => onWidth(Math.floor(event.nativeEvent.layout.width))}
+        style={{ height, overflow: "hidden" }}
+        accessibilityRole="image"
+        accessibilityLabel={accessibilityLabel}
+      >
+        {children}
+      </View>
+    );
+  }
+  return (
+    <PanelAwareScrollView
+      horizontal
+      bounces={false}
+      overScrollMode="never"
+      showsHorizontalScrollIndicator={false}
+      onLayout={(event) => onWidth(Math.floor(event.nativeEvent.layout.width))}
+      style={{ height }}
+      contentContainerStyle={{ width: width || undefined }}
+    >
+      <View style={box} accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
+        {children}
+      </View>
+    </PanelAwareScrollView>
   );
 }
 
