@@ -5,6 +5,11 @@ import {
   barChartHeight,
   barOrientation,
   escapeXml,
+  gaugeBody,
+  gaugeHeight,
+  inkOn,
+  sequentialColor,
+  sparklineBody,
   labelAnchor,
   labelExtent,
   lineChart,
@@ -239,5 +244,29 @@ describe("scatter and radar", () => {
     const labels = ["Battery life", "Display quality", "Performance", "Weight", "Ports", "Price"];
     const render = radarChart({ labels, series: [{ name: "A", values: [1, 2, 3, 4, 5, 6], color: "#111111" }], width: 330, height: radarChartHeight(labels, 330), inks });
     expect(render.body).toContain(">Battery life</text>");
+  });
+});
+
+describe("small charts and the sequential scale", () => {
+  it("steps one hue from the surface, never all the way to the surface", () => {
+    expect(sequentialColor("#ffffff", "#257de0", 1)).toBe("#257de0");
+    expect(sequentialColor("#ffffff", "#257de0", 0)).not.toBe("#ffffff");
+    expect(sequentialColor("rgb(0,0,0)", "#257de0", 0.5)).toBe("#257de0");
+  });
+
+  it("puts the dark ink on light cells and the light ink on dark ones", () => {
+    expect(inkOn("#e8f1fc", "#191919", "#ffffff")).toBe("#191919");
+    expect(inkOn("#257de0", "#191919", "#ffffff")).toBe("#ffffff");
+  });
+
+  it("draws a sparkline and a gauge Icon accepts, the gauge clamped to its range", () => {
+    expect(findSvgIconProblem(squareSvg(sparklineBody([1, 3, 2], 80, 24, "#111111", "#ffffff"), 80))).toBeNull();
+    const over = gaugeBody({ value: 140, min: 0, max: 100, width: 200, color: "#0aac23", inks });
+    expect(findSvgIconProblem(squareSvg(over, 200))).toBeNull();
+    expect(over).toContain(">140</text>");
+    // Past the max the value arc is the whole track: both arcs end at the same point.
+    const ends = [...over.matchAll(/A[\d.]+ [\d.]+ 0 0 1 ([\d.]+ [\d.]+)"/g)].map((m) => m[1]);
+    expect(ends[0]).toBe(ends[1]);
+    expect(gaugeHeight(200)).toBe(122);
   });
 });

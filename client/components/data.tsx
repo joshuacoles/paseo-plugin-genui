@@ -3,8 +3,8 @@ import { InlineMarkdown } from "../markdown";
 import React, { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollView as RNScrollView } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
-import { percentages, pieSlices } from "../../shared/logic/chartMath";
-import { barChart, barChartHeight, lineChart, luminance, radarChart, radarChartHeight, scatterChart, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
+import { funnelStages, intensity, percentages, pieSlices, valueRange } from "../../shared/logic/chartMath";
+import { barChart, barChartHeight, gaugeBody, gaugeHeight, inkOn, lineChart, luminance, radarChart, radarChartHeight, scatterChart, sequentialColor, sparklineBody, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
 import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -168,6 +168,7 @@ function parseChartSeries(raw: unknown): ParsedSeries[] {
 
 export function Chart({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
+  const { palette } = useChartTheme();
   const chartType = text(props.type) || "bar";
   const labels = list(props.labels).map((l) => text(l));
   const series = useMemo(() => parseChartSeries(props.series), [props.series]);
@@ -184,166 +185,42 @@ export function Chart({ props }: { props: Props }) {
     return <SvgPointChart kind={chartType} labels={labels} series={series} unit={unit} />;
   }
 
-  if (chartType === "pie" || chartType === "funnel") {
-    const first = series[0]!;
-    const slices = pieSlices(labels, first.values, 8);
-    const shares = percentages(slices.map((s) => s.value));
-    const maxVal = Math.max(1, ...slices.map((s) => s.value));
+  if (chartType === "funnel") return <FunnelChart labels={labels} values={series[0]!.values} unit={unit} />;
+  if (chartType === "heatmap") return <HeatmapChart labels={labels} series={series} unit={unit} />;
+
+  if (chartType === "pie") {
+    // Shares as bars: lengths compare better than slices' angles.
+    const slices = pieSlices(labels, series[0]!.values, 8);
+    const shares = percentages(slices.map((slice) => slice.value));
     return (
       <View style={{ gap: 8 }}>
-        {slices.map((slice, idx) => {
-          const pct = chartType === "funnel" ? Math.round((slice.value / maxVal) * 100) : shares[idx] ?? 0;
-          return (
-            <View key={`${slice.label}:${idx}`} style={{ gap: 4 }}>
-              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <Text style={{ color: theme.colors.foreground, fontSize: 12.5 }}>{slice.label}</Text>
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-                  {fmtVal(slice.value)} ({pct}%)
-                </Text>
-              </View>
-              <View
-                style={{
-                  height: 10,
-                  borderRadius: 5,
-                  backgroundColor: theme.colors.surface2,
-                  overflow: "hidden",
-                }}
-              >
-                <View
-                  style={{
-                    width: `${Math.max(2, Math.min(100, pct))}%`,
-                    height: "100%",
-                    backgroundColor: toneColor(theme, first.tone),
-                    borderRadius: 5,
-                  }}
-                />
-              </View>
-            </View>
-          );
-        })}
-      </View>
-    );
-  }
-
-  if (chartType === "heatmap") {
-    const allNums = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
-    const maxVal = Math.max(1, ...allNums);
-    return (
-      <ScrollView horizontal>
-        <View style={{ gap: 4 }}>
-          <View style={{ flexDirection: "row", gap: 4, paddingLeft: 80 }}>
-            {labels.map((l, idx) => (
-              <View key={idx} style={{ width: 54, alignItems: "center" }}>
-                <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-                  {l}
-                </Text>
-              </View>
-            ))}
-          </View>
-          {series.map((row, rIdx) => (
-            <View key={rIdx} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-              <Text
-                numberOfLines={1}
-                style={{ width: 76, color: theme.colors.foregroundMuted, fontSize: 11.5 }}
-              >
-                {row.name}
+        {slices.map((slice, idx) => (
+          <View key={`${slice.label}:${idx}`} style={{ gap: 4 }}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>{slice.label}</Text>
+              <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+                {fmtVal(slice.value)} <Text style={{ color: theme.colors.foregroundMuted }}>({shares[idx] ?? 0}%)</Text>
               </Text>
-              {labels.map((_, cIdx) => {
-                const v = row.values[cIdx] ?? 0;
-                const intensity = Math.max(0.12, Math.min(1, v / maxVal));
-                return (
-                  <View
-                    key={cIdx}
-                    style={{
-                      width: 54,
-                      height: 28,
-                      borderRadius: 4,
-                      backgroundColor: theme.colors.surface2,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      borderColor: theme.colors.border,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      opacity: v > 0 ? intensity : 0.4,
-                    }}
-                  >
-                    <Text style={{ color: theme.colors.foreground, fontSize: 11 }}>{formatNumber(v)}</Text>
-                  </View>
-                );
-              })}
             </View>
-          ))}
-        </View>
-      </ScrollView>
-    );
-  }
-
-  const allValues = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
-  const maxAbs = Math.max(1, ...allValues.map((v) => Math.abs(v)));
-
-  return (
-    <View style={{ gap: 10 }}>
-      {series.length > 1 ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-          {series.map((s, idx) => (
-            <View key={idx} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View style={{ height: 10, borderRadius: 4, backgroundColor: theme.colors.surface2, overflow: "hidden" }}>
               <View
                 style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 4,
-                  backgroundColor: toneColor(theme, s.tone),
+                  width: `${Math.max(1, Math.min(100, shares[idx] ?? 0))}%`,
+                  height: "100%",
+                  backgroundColor: palette[0],
+                  borderTopRightRadius: 4,
+                  borderBottomRightRadius: 4,
                 }}
               />
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{s.name}</Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-      <View style={{ gap: 8 }}>
-        {labels.map((label, lIdx) => (
-          <View key={`${label}:${lIdx}`} style={{ gap: 4 }}>
-            <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 12.5 }}>{label}</Text>
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-                {series
-                  .map((s) => {
-                    const v = s.values[lIdx];
-                    return v === null || v === undefined ? "—" : fmtVal(v);
-                  })
-                  .join(" / ")}
-              </Text>
-            </View>
-            <View style={{ gap: 3 }}>
-              {series.map((s, sIdx) => {
-                const v = s.values[lIdx] ?? 0;
-                const pct = Math.min(100, Math.max(2, Math.round((Math.abs(v) / maxAbs) * 100)));
-                return (
-                  <View
-                    key={sIdx}
-                    style={{
-                      height: series.length > 1 ? 7 : 9,
-                      borderRadius: 4,
-                      backgroundColor: theme.colors.surface2,
-                      overflow: "hidden",
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: `${pct}%`,
-                        height: "100%",
-                        backgroundColor: toneColor(theme, s.tone),
-                        borderRadius: 4,
-                      }}
-                    />
-                  </View>
-                );
-              })}
             </View>
           </View>
         ))}
       </View>
-    </View>
-  );
+    );
+  }
+
+  // "bar", and any type this doesn't know.
+  return <SvgBarChart labels={labels} series={series} unit={unit} stacked={stacked} />;
 }
 
 /** Chart height: 40% of the width, so wide screens don't flatten the lines, kept between 200 and 320 px. */
@@ -735,39 +612,163 @@ function TouchScrubber({ width, onPick }: { width: number; onPick(x: number, y: 
   );
 }
 
+/**
+ * A funnel: each stage's bar against the widest, its count and share of the first, and between
+ * stages how many went on to the next.
+ */
+function FunnelChart({ labels, values, unit }: { labels: string[]; values: (number | null)[]; unit: string }) {
+  const { theme, palette } = useChartTheme();
+  const stages = funnelStages(labels, values);
+  const fmt = (v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v));
+  const pct = (ratio: number) => `${formatNumber(Math.round(ratio * 1000) / 10)}%`;
+  if (stages.length === 0) return <ErrorLine message="Funnel has no stage values" />;
+  return (
+    <View style={{ gap: 2 }}>
+      {stages.map((stage, idx) => (
+        <View key={`${stage.label}:${idx}`} style={{ gap: 2 }}>
+          {stage.ofPrevious !== null ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, paddingLeft: 2 }}>
+              ↓ {pct(stage.ofPrevious)} continued · {pct(1 - stage.ofPrevious)} dropped
+            </Text>
+          ) : null}
+          <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+            <Text style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>{stage.label}</Text>
+            <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+              {fmt(stage.value)}
+              {stage.ofFirst !== null && idx > 0 ? (
+                <Text style={{ color: theme.colors.foregroundMuted }}> · {pct(stage.ofFirst)} of first</Text>
+              ) : null}
+            </Text>
+          </View>
+          <View style={{ height: 12, borderRadius: 4, backgroundColor: theme.colors.surface2, overflow: "hidden" }}>
+            <View
+              style={{
+                width: `${Math.max(1, stage.width * 100)}%`,
+                height: "100%",
+                borderTopRightRadius: 4,
+                borderBottomRightRadius: 4,
+                backgroundColor: palette[0],
+              }}
+            />
+          </View>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * A heatmap: a row per series, a column per label, each cell a step of one hue from the surface
+ * (sequential: more is darker on light themes, brighter on dark) with its number in whichever ink
+ * reads on it, and a legend from the lowest to the highest value. Wide grids scroll sideways in
+ * Paseo's own scroller, so on a phone the swipe doesn't open the sidebar.
+ */
+function HeatmapChart({ labels, series, unit }: { labels: string[]; series: ParsedSeries[]; unit: string }) {
+  const { theme, palette } = useChartTheme();
+  const [room, setRoom] = useState(0);
+  const values = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const range = valueRange(values) ?? { min: 0, max: 1 };
+  const hue = palette[0]!;
+  const surface = theme.colors.surface1;
+  const rowLabel = Math.min(110, Math.max(36, Math.max(...series.map((s) => s.name.length)) * 7 + 8));
+  const cell = Math.max(34, Math.floor((room - rowLabel - 4) / Math.max(1, labels.length)) - 3);
+  const fill = (v: number) => sequentialColor(surface, hue, intensity(v, range.min, range.max));
+  const fmt = (v: number) => formatNumber(v);
+
+  return (
+    <View style={{ gap: 8 }} onLayout={(event) => setRoom(event.nativeEvent.layout.width)}>
+      <PanelAwareScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View style={{ gap: 3 }}>
+          <View style={{ flexDirection: "row", gap: 3, paddingLeft: rowLabel + 4 }}>
+            {labels.map((label, idx) => (
+              <Text key={idx} numberOfLines={1} style={{ width: cell, textAlign: "center", color: theme.colors.foregroundMuted, fontSize: 11 }}>
+                {label}
+              </Text>
+            ))}
+          </View>
+          {series.map((row, rIdx) => (
+            <View key={rIdx} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+              <Text numberOfLines={1} style={{ width: rowLabel, paddingRight: 4, textAlign: "right", color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+                {row.name}
+              </Text>
+              {labels.map((_, cIdx) => {
+                const v = row.values[cIdx];
+                const missing = v === null || v === undefined;
+                const bg = missing ? "transparent" : fill(v);
+                return (
+                  <View
+                    key={cIdx}
+                    accessibilityLabel={`${row.name}, ${labels[cIdx]}: ${missing ? "no value" : fmt(v)}`}
+                    style={{
+                      width: cell,
+                      height: 28,
+                      borderRadius: 4,
+                      backgroundColor: bg,
+                      borderWidth: missing ? StyleSheet.hairlineWidth : 0,
+                      borderColor: theme.colors.border,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <Text style={{ color: missing ? theme.colors.foregroundMuted : inkOn(bg, "#191919", "#ffffff"), fontSize: 11, fontVariant: ["tabular-nums"] }}>
+                      {missing ? "–" : fmt(v)}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      </PanelAwareScrollView>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"] }}>{fmt(range.min)}</Text>
+        <View style={{ flexDirection: "row", gap: 2 }}>
+          {[0, 0.25, 0.5, 0.75, 1].map((step) => (
+            <View key={step} style={{ width: 18, height: 8, borderRadius: 2, backgroundColor: sequentialColor(surface, hue, step) }} />
+          ))}
+        </View>
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"] }}>
+          {fmt(range.max)}
+          {unit ? ` ${unit}` : ""}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * An SVG of `body` at width × height: DOM SVG on the web, the plugin Icon on a phone (a width ×
+ * width square clipped to the height, which must not exceed the width).
+ */
+function SvgBox({ body, width, height }: { body: string; width: number; height: number }) {
+  if (Platform.OS === "web") {
+    return domElement("div", { style: { width, height }, dangerouslySetInnerHTML: { __html: rectSvg(body, width, height) } });
+  }
+  return (
+    <View style={{ width, height, overflow: "hidden" }}>
+      <Icon icon={{ svg: squareSvg(body, width) }} size={width} />
+    </View>
+  );
+}
+
 export function Sparkline({ props }: { props: Props }) {
-  const { theme } = useUiRuntime();
+  const { theme, inks, palette } = useChartTheme();
   const values = list(props.values)
     .map((v) => finiteNumber(v))
     .filter((v): v is number => v !== null);
   const t = tone(props.tone);
-  const color = toneColor(theme, t === "neutral" ? "info" : t);
+  // A trend is identity, not status: the first series colour unless a tone says otherwise.
+  const color = t === "neutral" || t === "info" ? palette[0]! : toneColor(theme, t);
   if (values.length === 0) return null;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = Math.max(1, max - min);
+  const width = Math.round(Math.min(140, Math.max(64, values.length * 7)));
+  const height = 26;
+  const first = values[0]!;
+  const last = values[values.length - 1]!;
 
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 2, height: 24 }}>
-        {values.map((v, idx) => {
-          const h = Math.max(3, Math.round(((v - min) / span) * 22));
-          return (
-            <View
-              key={idx}
-              style={{
-                width: 4,
-                height: h,
-                borderRadius: 2,
-                backgroundColor: color,
-              }}
-            />
-          );
-        })}
-      </View>
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
-        {formatNumber(values[values.length - 1]!)}
-      </Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }} accessibilityLabel={`Trend from ${formatNumber(first)} to ${formatNumber(last)}`}>
+      <SvgBox body={sparklineBody(values, width, height, color, inks.surface)} width={width} height={height} />
+      <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>{formatNumber(last)}</Text>
     </View>
   );
 }
@@ -802,18 +803,19 @@ export function Progress({ props }: { props: Props }) {
 }
 
 export function Gauge({ props }: { props: Props }) {
-  const { theme } = useUiRuntime();
+  const { theme, inks } = useChartTheme();
   const value = finiteNumber(props.value) ?? 0;
   const min = finiteNumber(props.min) ?? 0;
   const max = finiteNumber(props.max) ?? 100;
   const label = optionalText(props.label);
   const t = tone(props.tone);
-  const span = Math.max(1, max - min);
-  const pct = Math.min(100, Math.max(0, Math.round(((value - min) / span) * 100)));
   const color = toneColor(theme, t === "neutral" ? "info" : t);
+  const [room, setRoom] = useState(0);
+  const width = Math.min(260, Math.floor(room));
 
   return (
     <View
+      onLayout={(event) => setRoom(event.nativeEvent.layout.width - 24)}
       style={{
         borderRadius: 10,
         borderWidth: StyleSheet.hairlineWidth,
@@ -821,17 +823,20 @@ export function Gauge({ props }: { props: Props }) {
         backgroundColor: theme.colors.surface2,
         padding: 12,
         gap: 6,
+        alignItems: "center",
       }}
+      accessibilityLabel={`${label ?? "Gauge"}: ${formatNumber(value)} of ${formatNumber(min)} to ${formatNumber(max)}`}
     >
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{label ?? "Gauge"}</Text>
-        <Text style={{ color, fontSize: 18, fontWeight: "700" }}>
-          {formatNumber(value)} <Text style={{ fontSize: 11, fontWeight: "400" }}>/ {formatNumber(max)}</Text>
-        </Text>
-      </View>
-      <View style={{ height: 10, borderRadius: 5, backgroundColor: theme.colors.surface1, overflow: "hidden" }}>
-        <View style={{ width: `${pct}%`, height: "100%", backgroundColor: color, borderRadius: 5 }} />
-      </View>
+      {label ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, alignSelf: "flex-start" }}>{label}</Text>
+      ) : null}
+      {width > 60 ? (
+        <SvgBox
+          body={gaugeBody({ value, min, max, width, color, inks: { ...inks, surface: theme.colors.surface2 } })}
+          width={width}
+          height={gaugeHeight(width)}
+        />
+      ) : null}
     </View>
   );
 }

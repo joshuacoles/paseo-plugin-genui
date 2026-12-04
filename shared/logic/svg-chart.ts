@@ -4,7 +4,7 @@
 // `squareSvg` puts a W×H chart at the top of a W×W viewBox and the caller
 // clips the box to H.
 import { formatNumber } from "./values";
-import { nearestPoint, niceScale, numericValue, radarPoint, scatterPoints, stackSeries } from "./chartMath";
+import { dialPoint, nearestPoint, niceScale, numericValue, radarPoint, scatterPoints, stackSeries } from "./chartMath";
 
 /**
  * Categorical slots in fixed order (the dataviz reference palette: blue,
@@ -661,6 +661,88 @@ export function radarChart(input: LineChartInput & { readonly format?: Format })
       };
     },
   };
+}
+
+// ── Small charts ─────────────────────────────────────────────────────────────
+
+/** A sparkline: the values as a 1.5px line across the box, the last one dotted. */
+export function sparklineBody(values: readonly number[], width: number, height: number, color: string, surface: string): string {
+  if (values.length === 0) return "";
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  // Room for the end dot (2.5px and its 1px ring) inside the box.
+  const pad = 4;
+  const x = (i: number) => (values.length === 1 ? width / 2 : pad + ((width - pad * 2) * i) / (values.length - 1));
+  const y = (v: number) => (max === min ? height / 2 : height - pad - ((v - min) / (max - min)) * (height - pad * 2));
+  const d = values.map((v, i) => `${i === 0 ? "M" : "L"}${n(x(i))} ${n(y(v))}`).join("");
+  const last = values.length - 1;
+  return (
+    `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `<circle cx="${n(x(last))}" cy="${n(y(values[last]!))}" r="2.5" fill="${color}" stroke="${surface}" stroke-width="1"/>`
+  );
+}
+
+/** A semicircle arc from ratio `from` to `to` (0 at the left end, 1 at the right, over the top). */
+function arcPath(cx: number, cy: number, radius: number, from: number, to: number): string {
+  const [x1, y1] = dialPoint(cx, cy, radius, from);
+  const [x2, y2] = dialPoint(cx, cy, radius, to);
+  return `M${n(x1)} ${n(y1)}A${n(radius)} ${n(radius)} 0 0 1 ${n(x2)} ${n(y2)}`;
+}
+
+/** A gauge's height at a width: the half circle and the line of min and max under it. */
+export function gaugeHeight(width: number): number {
+  return Math.round(width / 2 + 22);
+}
+
+/**
+ * A dial: a half-circle track, the value's share of it in `color`, the value in the text ink at
+ * the centre and the ends' numbers under them.
+ */
+export function gaugeBody(
+  input: { value: number; min: number; max: number; width: number; color: string; inks: ChartInks; format?: Format },
+): string {
+  const { value, min, max, width, color, inks } = input;
+  const format = input.format ?? defaultFormat;
+  const stroke = Math.max(8, Math.round(width / 18));
+  const radius = width / 2 - stroke / 2 - 2;
+  const cx = width / 2;
+  const cy = radius + stroke / 2 + 2;
+  const ratio = Math.min(1, Math.max(0, (value - min) / (max - min || 1)));
+  const parts = [`<path d="${arcPath(cx, cy, radius, 0, 1)}" fill="none" stroke="${inks.grid}" stroke-width="${stroke}" stroke-linecap="round"/>`];
+  if (ratio > 0) parts.push(`<path d="${arcPath(cx, cy, radius, 0, ratio)}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"/>`);
+  const big = Math.round(Math.min(30, width / 7));
+  parts.push(`<text x="${n(cx)}" y="${n(cy - 2)}" font-size="${big}" font-weight="700" fill="${inks.text}" text-anchor="middle">${escapeXml(format(value))}</text>`);
+  const under = cy + stroke / 2 + FONT + 4;
+  // The ends' numbers line up with the track's outer edges, so they stay inside the box.
+  parts.push(`<text x="${n(cx - radius - stroke / 2)}" y="${n(under)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="start">${escapeXml(formatNumber(min))}</text>`);
+  parts.push(`<text x="${n(cx + radius + stroke / 2)}" y="${n(under)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(formatNumber(max))}</text>`);
+  return parts.join("");
+}
+
+/** `#rrggbb` channels, or null. */
+function rgb(color: string): [number, number, number] | null {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
+  if (!hex) return null;
+  const full = hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex;
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number];
+}
+
+/**
+ * One step of a sequential scale: `t` (0..1) of the way from the surface to the hue, never fully
+ * the surface so a small value still reads as a cell. Falls back to the hue when either isn't hex.
+ */
+export function sequentialColor(surface: string, hue: string, t: number): string {
+  const a = rgb(surface);
+  const b = rgb(hue);
+  if (!a || !b) return hue;
+  const k = 0.12 + 0.88 * Math.min(1, Math.max(0, t));
+  return `#${a.map((c, i) => Math.round(c + (b[i]! - c) * k).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** The ink that reads on a fill: the dark one on light fills, the light one on dark. */
+export function inkOn(fill: string, dark: string, light: string): string {
+  const l = luminance(fill);
+  return l !== null && l > 0.3 ? dark : light;
 }
 
 /** `body` (drawn in a width × height box) as an SVG of exactly that size, for the web's DOM. */
