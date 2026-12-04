@@ -36,7 +36,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ship:local": "bash scripts/ship-local.sh"
   },
   "devDependencies": {
     "@getpaseo/plugin": "^0.14.0",
