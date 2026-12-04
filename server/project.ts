@@ -675,12 +675,12 @@ export async function readProjectPatches(
   return { ok: true, patches: changes.patches };
 }
 
-/** git log's fields in the order parseLog reads them; no change id, and `%D` for refs. */
-const GIT_LOG_FORMAT = "--format=%x1f%H%x1f%h%x1f%x1f%s%x1f%an%x1f%at%x1f%x1f%x1f%D";
+/** git log's fields in the order parseLog reads them: no change id, `%D` for refs, `%P` for parents. */
+const GIT_LOG_FORMAT = "--format=%x1f%H%x1f%h%x1f%x1f%s%x1f%an%x1f%at%x1f%x1f%x1f%D%x1f%P";
 
 /** A git commit from GIT_LOG_FORMAT's fields: `%D` ("HEAD -> main, origin/main, tag: v1") gives its refs and whether it is HEAD. */
 function gitCommitFromFields(fields: readonly string[]): CommitInfo {
-  const [sha = "", shortSha = "", , subject = "", author = "", at = "0", , , decorations = ""] = fields;
+  const [sha = "", shortSha = "", , subject = "", author = "", at = "0", , , decorations = "", parents = ""] = fields;
   let workingCopy = false;
   const refs = decorations
     .split(", ")
@@ -697,7 +697,17 @@ function gitCommitFromFields(fields: readonly string[]): CommitInfo {
       }
       return [ref.replace(/^tag: /, "")];
     });
-  return { sha, shortSha, changeId: null, subject, author, authoredAt: Number(at) || 0, workingCopy, refs };
+  return {
+    sha,
+    shortSha,
+    changeId: null,
+    subject,
+    author,
+    authoredAt: Number(at) || 0,
+    workingCopy,
+    refs,
+    parents: parents.split(" ").filter((parent) => parent !== ""),
+  };
 }
 
 export async function readProjectCommits(
@@ -716,9 +726,10 @@ export async function readProjectCommits(
 
   const onBase = revs === null && gitInfo.branch === gitInfo.base;
   const range = revs ?? (onBase ? "HEAD" : `${gitInfo.baseRef}..HEAD`);
-  const logRes = await runGit(cwd, ["log", "-n", String(MAX_COMMITS + 1), ...(graph ? ["--graph"] : []), GIT_LOG_FORMAT, range]);
+  // Topological order, children before parents, as the graph layout needs.
+  const logRes = await runGit(cwd, ["log", "-n", String(MAX_COMMITS + 1), "--topo-order", GIT_LOG_FORMAT, range]);
   if (!logRes.ok && revs !== null) return failure("unavailable", `git log ${revs}: ${logRes.error.split("\n").find((l) => l.startsWith("fatal")) ?? logRes.error}`);
-  const { commits, rows } = parseLog(logRes.ok ? logRes.stdout : "", graph, gitCommitFromFields);
+  const commits = parseLog(logRes.ok ? logRes.stdout : "", gitCommitFromFields);
 
   let ahead: number | null = null;
   let behind: number | null = null;
@@ -744,7 +755,7 @@ export async function readProjectCommits(
     behind,
     commits: commits.slice(0, MAX_COMMITS),
     commitsTruncated: commits.length > MAX_COMMITS,
-    graph: graph ? rows.filter((row) => row.commit === null || row.commit < MAX_COMMITS) : null,
+    graph,
     takenAt: Date.now(),
     stored: false,
   };

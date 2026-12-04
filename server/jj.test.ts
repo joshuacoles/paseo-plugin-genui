@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseChangesTarget, parsePullRequestRef, parseRev } from "../shared/core/project";
+import { layoutGraph } from "../shared/core/jj-graph";
 import { jjWorkspaceRoot, parseGitDiff, parseLog } from "./jj";
 import { readProjectChanges, readProjectCommits, readProjectPullRequest } from "./project";
 
@@ -130,15 +131,37 @@ describe.skipIf(!hasJj)("jj workspaces", () => {
     expect([commits.ahead, commits.behind, commits.base]).toEqual([2, 0, "main@origin"]);
   });
 
-  it("draws the graph for a revset", async () => {
+  it("gives each commit what the graph draws from", async () => {
     const dir = jjRepo();
+    // jj names working copies only once there is more than one workspace.
+    jj(dir, "workspace", "add", join(dir, "..", "second"));
     const { paseo, agentId } = paseoAt(dir);
     const commits = await readProjectCommits(paseo, agentId, "::@", true);
     if (!commits.ok) throw new Error(commits.message);
-    expect(commits.revs).toBe("::@");
-    expect(commits.graph?.[0]).toMatchObject({ commit: 0 });
-    expect(commits.graph?.[0]?.graph).toContain("@");
+    expect([commits.revs, commits.graph]).toEqual(["::@", true]);
     expect(commits.commits.map((c) => c.subject)).toEqual(["", "one", "root", ""]);
+    const [wc, one, root, zero] = commits.commits;
+    expect(wc!.parents).toEqual([one!.sha]);
+    expect(one!.parents).toEqual([root!.sha]);
+    expect(zero!.parents).toEqual([]);
+    expect([wc!.immutable, root!.immutable, zero!.immutable]).toEqual([false, true, true]);
+    expect(wc!.workingCopies).toEqual(["default"]);
+    expect(root!.refs).toContain("main");
+    expect(layoutGraph(commits.commits.map((c) => ({ id: c.sha, parents: c.parents ?? [] }))).lanes).toBe(1);
+  });
+
+  it("lays a merge out in two lanes", async () => {
+    const dir = jjRepo();
+    jj(dir, "new", "root()+", "-m", "side");
+    writeFileSync(join(dir, "f3"), "three\n");
+    jj(dir, "new", 'description(substring:"one")', 'description(substring:"side")', "-m", "merge");
+    const { paseo, agentId } = paseoAt(dir);
+    const commits = await readProjectCommits(paseo, agentId, "::@ ~ root()", true);
+    if (!commits.ok) throw new Error(commits.message);
+    expect(commits.commits[0]!.parents).toHaveLength(2);
+    const layout = layoutGraph(commits.commits.map((c) => ({ id: c.sha, parents: c.parents ?? [] })));
+    expect(layout.lanes).toBe(2);
+    expect(layout.edges.filter((edge) => edge.fromRow === 0)).toHaveLength(2);
   });
 
   it("finds no pull request without bookmarks, and asks gh nothing", async () => {
@@ -176,7 +199,7 @@ describe("git at a detached HEAD", () => {
     ]);
   });
 
-  it("reads a git range and draws a graph with HEAD marked", async () => {
+  it("reads a git range and lists commits with HEAD, branches and parents", async () => {
     const dir = detached();
     const { paseo, agentId } = paseoAt(dir);
     const changes = await readProjectChanges(paseo, agentId, "main~1..HEAD", null);
@@ -188,7 +211,8 @@ describe("git at a detached HEAD", () => {
       ["a", false, ["main"]],
       ["root", false, []],
     ]);
-    expect(commits.graph?.every((row) => row.graph.startsWith("*") || row.commit === null)).toBe(true);
+    expect(commits.commits.map((c) => c.parents?.length)).toEqual([1, 1, 0]);
+    expect(commits.commits[0]!.parents).toEqual([commits.commits[1]!.sha]);
   });
 
   it("finds no pull request with no branch here, without asking gh", async () => {
@@ -237,12 +261,20 @@ describe("parseGitDiff", () => {
 });
 
 describe("parseLog", () => {
-  it("keeps connector lines as graph rows", () => {
-    const { commits, rows } = parseLog("@  \x1fa\x1fa1\x1fk1\x1fs\x1fT\x1f1\x1f1\x1f\x1fmain\n~  (elided revisions)\n", true);
-    expect(commits[0]).toMatchObject({ sha: "a", changeId: "k1", workingCopy: true, refs: ["main"] });
-    expect(rows).toEqual([
-      { graph: "@", commit: 0 },
-      { graph: "~  (elided revisions)", commit: null },
+  it("reads every field after the separator", () => {
+    const commits = parseLog("\x1fa\x1fa1\x1fk1\x1fs\x1fT\x1f1\x1f1\x1f\x1fmain\x1fp1 p2\x1f1\x1f\x1f1\x1fdefault other\n");
+    expect(commits).toEqual([
+      expect.objectContaining({
+        sha: "a",
+        changeId: "k1",
+        workingCopy: true,
+        refs: ["main"],
+        parents: ["p1", "p2"],
+        immutable: true,
+        conflict: false,
+        divergent: true,
+        workingCopies: ["default", "other"],
+      }),
     ]);
   });
 });

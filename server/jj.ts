@@ -15,7 +15,6 @@ import {
   type CommitInfo,
   type CommitsResult,
   type FilePatch,
-  type GraphRow,
   type ProjectFailure,
 } from "../shared/core/project";
 
@@ -153,7 +152,10 @@ export async function jjBranchBookmarks(cwd: string): Promise<string[]> {
 
 const SEP = "\x1f";
 
-/** One template for every commit line: id, short id, change id, subject, author, time, @, empty, bookmarks. */
+/**
+ * One template for every commit line: id, short id, change id, subject, author, time, @, empty,
+ * bookmarks, parents, immutable, conflict, divergent, working copies.
+ */
 const LOG_TEMPLATE = [
   "commit_id",
   "commit_id.short(8)",
@@ -164,6 +166,11 @@ const LOG_TEMPLATE = [
   'if(current_working_copy, "1", "")',
   'if(empty, "1", "")',
   'bookmarks.join(" ")',
+  'parents.map(|p| p.commit_id()).join(" ")',
+  'if(immutable, "1", "")',
+  'if(conflict, "1", "")',
+  'if(divergent, "1", "")',
+  'working_copies.map(|w| w.name()).join(" ")',
 ]
   .map((field) => `"\\x1f" ++ ${field}`)
   .join(" ++ ")
@@ -171,8 +178,14 @@ const LOG_TEMPLATE = [
 
 /** A commit from one log line's fields (after the graph). */
 function commitFromFields(fields: readonly string[]): CommitInfo {
+  const words = (value: string | undefined) => (value ?? "").split(" ").filter((word) => word !== "");
   const [sha = "", shortSha = "", changeId = "", subject = "", author = "", at = "0", wc = "", empty = "", refs = ""] = fields;
   return {
+    parents: words(fields[9]),
+    immutable: fields[10] === "1",
+    conflict: fields[11] === "1",
+    divergent: fields[12] === "1",
+    workingCopies: words(fields[13]),
     sha,
     shortSha,
     changeId: changeId || null,
@@ -185,21 +198,14 @@ function commitFromFields(fields: readonly string[]): CommitInfo {
   };
 }
 
-/** Commits from `log` output whose lines are `<graph>\x1f<field>\x1f…`; with `graph`, every line is kept as a row. */
-export function parseLog(stdout: string, graph: boolean, fromFields = commitFromFields): { commits: CommitInfo[]; rows: GraphRow[] } {
+/** Commits from `log` output, one per line as `\x1f<field>\x1f…`, newest first. */
+export function parseLog(stdout: string, fromFields = commitFromFields): CommitInfo[] {
   const commits: CommitInfo[] = [];
-  const rows: GraphRow[] = [];
   for (const line of stdout.split("\n")) {
-    if (line.trim() === "") continue;
     const at = line.indexOf(SEP);
-    if (at === -1) {
-      if (graph) rows.push({ graph: line.trimEnd(), commit: null });
-      continue;
-    }
-    commits.push(fromFields(line.slice(at + 1).split(SEP)));
-    rows.push({ graph: line.slice(0, at).trimEnd(), commit: commits.length - 1 });
+    if (at !== -1) commits.push(fromFields(line.slice(at + 1).split(SEP)));
   }
-  return { commits, rows };
+  return commits;
 }
 
 export async function readJjChanges(
@@ -256,12 +262,11 @@ export async function readJjChanges(
 export async function readJjCommits(cwd: string, revs: string | null, graph: boolean): Promise<CommitsResult> {
   const revset = revs ?? "trunk()..@";
   const log = await runJj(cwd, [
-    "log", "-r", revset, "-n", String(MAX_COMMITS + 1),
-    ...(graph ? [] : ["--no-graph"]),
+    "log", "-r", revset, "-n", String(MAX_COMMITS + 1), "--no-graph",
     "-T", LOG_TEMPLATE,
   ], true);
   if (!log.ok) return jjFailure(log);
-  const { commits, rows } = parseLog(log.stdout, graph);
+  const commits = parseLog(log.stdout);
   const kept = commits.slice(0, MAX_COMMITS);
 
   const [base, bookmarks, head, behind] = await Promise.all([
@@ -283,7 +288,7 @@ export async function readJjCommits(cwd: string, revs: string | null, graph: boo
     behind: behind?.ok ? behind.stdout.length : null,
     commits: kept,
     commitsTruncated: commits.length > MAX_COMMITS,
-    graph: graph ? rows.filter((row) => row.commit === null || row.commit < MAX_COMMITS) : null,
+    graph,
     takenAt: Date.now(),
     stored: false,
   };

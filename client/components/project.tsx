@@ -1,7 +1,7 @@
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { ExternalLink } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { acceptanceVerdict, checkLabel, readAcceptance, verdictLine } from "../../shared/core/acceptance";
 import { readCompare } from "../../shared/core/compare";
 import {
@@ -22,6 +22,7 @@ import {
   scopeLabel,
   threadStatusLabel,
   type ChangesResult,
+  type CommitInfo,
   type CommitsResult,
   type EnvironmentsResult,
   type PullRequestResult,
@@ -35,6 +36,8 @@ import { ErrorLine } from "../node-renderer";
 import { toneColor, useUiRuntime } from "../runtime";
 import { LoadedImageView } from "./content";
 import { Diff } from "./data";
+import { GraphCanvas, graphWidth, type GraphCommit, type GraphMetrics } from "./graph-canvas";
+import { layoutGraph } from "../../shared/core/jj-graph";
 
 const CHANGES_ROWS = 50;
 
@@ -234,14 +237,37 @@ export function Commits({ props }: { props: Props }) {
     shown.length < total
       ? `${shown.length} of ${total}${state.commitsTruncated ? "+" : ""} commits`
       : `${total}${state.commitsTruncated ? "+" : ""} commit${total === 1 ? "" : "s"}`;
-  // The graph keeps every line up to the last commit shown; a limit cuts it there.
-  const rows =
-    state.graph != null
-      ? (() => {
-          const lastRow = state.graph.findIndex((row) => row.commit === shown.length - 1);
-          return state.graph.slice(0, lastRow === -1 ? state.graph.length : lastRow + 1);
-        })()
-      : shown.map((_, idx) => ({ graph: "", commit: idx }));
+  const header = (
+    <View
+      style={{
+        flexDirection: "row",
+        flexWrap: "wrap",
+        justifyContent: "space-between",
+        gap: 8,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: theme.colors.border,
+      }}
+    >
+      <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+        {jj ? <Text style={{ color: theme.colors.foregroundMuted, fontWeight: "500" }}>jj · </Text> : null}
+        {heading}
+      </Text>
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        {position !== null ? `${position} · ` : ""}
+        {count}
+      </Text>
+    </View>
+  );
+  const empty =
+    shown.length === 0 ? (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 8 }}>
+        {state.revs != null ? "No commits in this range" : "No commits on this branch yet"}
+      </Text>
+    ) : null;
+  const opened = shown.find((c) => c.sha === openSha) ?? null;
+  const targetOf = (c: CommitInfo) => (jj && c.changeId ? c.changeId : c.sha);
 
   return (
     <View
@@ -253,100 +279,165 @@ export function Commits({ props }: { props: Props }) {
         overflow: "hidden",
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          gap: 8,
-          paddingHorizontal: 10,
-          paddingVertical: 8,
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderBottomColor: theme.colors.border,
-        }}
-      >
-        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
-          {jj ? <Text style={{ color: theme.colors.foregroundMuted, fontWeight: "500" }}>jj · </Text> : null}
-          {heading}
-        </Text>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          {position !== null ? `${position} · ` : ""}
-          {count}
-        </Text>
-      </View>
-      {shown.length === 0 ? (
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 8 }}>
-          {state.revs != null ? "No commits in this range" : "No commits on this branch yet"}
-        </Text>
-      ) : null}
-      {rows.map((row, idx) => {
-        const graphText =
-          row.graph !== "" ? (
-            <Text style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12, lineHeight: 18 }}>{row.graph}</Text>
-          ) : null;
-        if (row.commit === null) {
+      {header}
+      {empty}
+      {state.graph === true && shown.length > 0 ? (
+        <>
+          <CommitGraph commits={shown} jj={jj} openSha={openSha} onOpen={(sha) => setOpenSha(sha === openSha ? null : sha)} />
+          {opened !== null ? (
+            <View style={{ paddingHorizontal: 10, paddingBottom: 8, paddingTop: 4, gap: 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }}>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+                {opened.changeId ? `${opened.changeId} · ` : ""}
+                {opened.shortSha} · {opened.subject || "(no description)"}
+              </Text>
+              <Changes props={{ target: targetOf(opened) }} />
+            </View>
+          ) : null}
+        </>
+      ) : (
+        shown.map((c, idx) => {
+          const isOpen = openSha === c.sha;
           return (
-            <View key={`g${idx}`} style={{ paddingHorizontal: 10 }}>
-              {graphText}
+            <View key={c.sha} style={{ borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isOpen }}
+                onPress={() => setOpenSha(isOpen ? null : c.sha)}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  paddingHorizontal: 10,
+                  paddingVertical: 7,
+                  backgroundColor: c.workingCopy ? theme.colors.surface1 : undefined,
+                }}
+              >
+                <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={12} color={theme.colors.foregroundMuted} />
+                <CommitLine commit={c} jj={jj} wrap={isOpen} />
+              </Pressable>
+              {isOpen ? (
+                <View style={{ paddingHorizontal: 10, paddingBottom: 8, paddingTop: 4 }}>
+                  <Changes props={{ target: targetOf(c) }} />
+                </View>
+              ) : null}
             </View>
           );
-        }
-        const c = shown[row.commit]!;
-        const isOpen = openSha === c.sha;
-        const target = jj && c.changeId ? c.changeId : c.sha;
-        return (
-          <View
-            key={c.sha}
-            style={{ borderTopWidth: idx === 0 || state.graph != null ? 0 : StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }}
-          >
+        })
+      )}
+    </View>
+  );
+}
+
+/** A commit's ids, refs, subject and author on one line. */
+function CommitLine({ commit: c, jj, wrap }: { commit: CommitInfo; jj: boolean; wrap: boolean }) {
+  const { theme } = useUiRuntime();
+  return (
+    <>
+      {c.changeId ? (
+        <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 12, fontWeight: "700" }}>{c.changeId}</Text>
+      ) : null}
+      <Text style={{ color: c.changeId ? theme.colors.foregroundMuted : theme.colors.accent, fontFamily: "monospace", fontSize: 12 }}>
+        {c.shortSha}
+      </Text>
+      <Text numberOfLines={wrap ? undefined : 1} style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>
+        {c.workingCopy ? <Text style={{ color: theme.colors.statusSuccess, fontWeight: "700" }}>{jj ? "@ " : "HEAD "}</Text> : null}
+        {(c.refs ?? []).map((ref) => (
+          <Text key={ref} style={{ color: theme.colors.statusWarning, fontFamily: "monospace", fontSize: 11.5 }}>
+            {ref}{" "}
+          </Text>
+        ))}
+        {c.conflict ? <Text style={{ color: theme.colors.statusDanger, fontWeight: "700" }}>conflict </Text> : null}
+        {c.divergent ? <Text style={{ color: theme.colors.statusWarning, fontWeight: "700" }}>divergent </Text> : null}
+        {c.subject !== "" ? (
+          <Text style={{ color: c.immutable ? theme.colors.foregroundMuted : theme.colors.foreground }}>{c.subject}</Text>
+        ) : (
+          <Text style={{ color: theme.colors.foregroundMuted, fontStyle: "italic" }}>(no description)</Text>
+        )}
+        {c.empty ? <Text style={{ color: theme.colors.foregroundMuted }}> · empty</Text> : null}
+      </Text>
+      <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, maxWidth: 160 }}>
+        {c.author}
+        {c.authoredAt > 0 ? ` · ${relativeTime(c.authoredAt * 1000, Date.now())}` : ""}
+      </Text>
+    </>
+  );
+}
+
+/**
+ * The commits as a graph, drawn with paseo-jj's lane layout and canvas: each row a fixed height
+ * over the canvas, which needs the rows to line up with its nodes.
+ */
+function CommitGraph({
+  commits,
+  jj,
+  openSha,
+  onOpen,
+}: {
+  commits: readonly CommitInfo[];
+  jj: boolean;
+  openSha: string | null;
+  onOpen(sha: string): void;
+}) {
+  const { theme, compact } = useUiRuntime();
+  const layout = useMemo(() => layoutGraph(commits.map((c) => ({ id: c.sha, parents: c.parents ?? [] }))), [commits]);
+  const metrics: GraphMetrics = compact
+    ? { laneWidth: 14, rowHeight: 36, inset: 10, groupGap: 18 }
+    : { laneWidth: 16, rowHeight: 28, inset: 12, groupGap: 16 };
+  const graphCommits = useMemo<GraphCommit[]>(
+    () =>
+      commits.map((c) => ({
+        immutable: c.immutable === true,
+        conflict: c.conflict === true,
+        divergent: c.divergent === true,
+        empty: c.empty === true,
+        current: c.workingCopy === true,
+        // In git the checkout is the only working copy there is.
+        workingCopies: c.workingCopies ?? (c.workingCopy ? ["HEAD"] : []),
+        bookmarks: c.refs ?? [],
+      })),
+    [commits],
+  );
+  const hot = useMemo(() => new Set(commits.flatMap((c, row) => (c.sha === openSha ? [row] : []))), [commits, openSha]);
+  const indent = graphWidth(layout.lanes, metrics);
+
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: "100%" }}>
+      {/* No vertical padding: the canvas is placed from this view's top edge and rows must line up with it. */}
+      <View style={{ flex: 1, marginVertical: 4 }}>
+        <GraphCanvas layout={layout} commits={graphCommits} metrics={metrics} theme={theme} hot={hot} background={theme.colors.surface2} />
+        {commits.map((c, row) => {
+          const node = layout.nodes[row]!;
+          const gap = row > 0 && layout.nodes[row - 1]!.group !== node.group ? metrics.groupGap : 0;
+          // Other workspaces' working copies: the canvas draws them hollow green, the row names them.
+          const others = c.workingCopies ?? [];
+          return (
             <Pressable
+              key={c.sha}
               accessibilityRole="button"
-              accessibilityState={{ expanded: isOpen }}
-              onPress={() => setOpenSha(isOpen ? null : c.sha)}
+              accessibilityState={{ selected: c.sha === openSha }}
+              onPress={() => onOpen(c.sha)}
               style={{
+                height: metrics.rowHeight,
+                marginTop: gap,
+                paddingLeft: indent + 4,
+                paddingRight: 10,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 8,
-                paddingHorizontal: 10,
-                paddingVertical: state.graph != null ? 2 : 7,
-                backgroundColor: c.workingCopy ? theme.colors.surface1 : undefined,
+                backgroundColor: c.sha === openSha ? theme.colors.surface1 : undefined,
               }}
             >
-              {graphText ?? <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={12} color={theme.colors.foregroundMuted} />}
-              {c.changeId ? (
-                <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 12, fontWeight: "700" }}>{c.changeId}</Text>
+              <CommitLine commit={c} jj={jj} wrap={false} />
+              {jj && others.length > 0 && !c.workingCopy ? (
+                <Text numberOfLines={1} style={{ color: theme.colors.statusSuccess, fontSize: 11, maxWidth: 120 }}>
+                  {others.join(", ")}@
+                </Text>
               ) : null}
-              <Text style={{ color: c.changeId ? theme.colors.foregroundMuted : theme.colors.accent, fontFamily: "monospace", fontSize: 12 }}>
-                {c.shortSha}
-              </Text>
-              <Text numberOfLines={isOpen ? undefined : 1} style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>
-                {c.workingCopy ? <Text style={{ color: theme.colors.statusSuccess, fontWeight: "700" }}>{jj ? "@ " : "HEAD "}</Text> : null}
-                {(c.refs ?? []).map((ref) => (
-                  <Text key={ref} style={{ color: theme.colors.statusWarning, fontFamily: "monospace", fontSize: 11.5 }}>
-                    {ref}{" "}
-                  </Text>
-                ))}
-                {c.subject !== "" ? (
-                  c.subject
-                ) : (
-                  <Text style={{ color: theme.colors.foregroundMuted, fontStyle: "italic" }}>(no description)</Text>
-                )}
-                {c.empty ? <Text style={{ color: theme.colors.foregroundMuted }}> · empty</Text> : null}
-              </Text>
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
-                {c.author}
-                {c.authoredAt > 0 ? ` · ${relativeTime(c.authoredAt * 1000, Date.now())}` : ""}
-              </Text>
             </Pressable>
-            {isOpen ? (
-              <View style={{ paddingHorizontal: 10, paddingBottom: 8, paddingTop: 4 }}>
-                <Changes props={{ target }} />
-              </View>
-            ) : null}
-          </View>
-        );
-      })}
-    </View>
+          );
+        })}
+      </View>
+    </ScrollView>
   );
 }
 

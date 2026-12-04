@@ -231,12 +231,15 @@ export interface CommitInfo {
   readonly workingCopy?: boolean;
   /** jj: nothing changed in it. */
   readonly empty?: boolean;
-}
-
-/** One line of a commit graph: the graph drawing, and the commit it names (an index into `commits`) or null for a connector line. */
-export interface GraphRow {
-  readonly graph: string;
-  readonly commit: number | null;
+  /** Full ids of its parents, for drawing the graph. */
+  readonly parents?: readonly string[];
+  /** jj: history jj won't rewrite (trunk and what it contains). */
+  readonly immutable?: boolean;
+  readonly conflict?: boolean;
+  /** jj: the change id names more than one visible commit. */
+  readonly divergent?: boolean;
+  /** jj: the workspaces whose working copy it is. */
+  readonly workingCopies?: readonly string[];
 }
 
 export interface CommitsView {
@@ -260,8 +263,8 @@ export interface CommitsView {
   readonly vcs?: Vcs;
   /** The range or revset listed when the spec named one. */
   readonly revs?: string | null;
-  /** The graph, line by line, when the spec asked for one. */
-  readonly graph?: readonly GraphRow[] | null;
+  /** The spec asked for the graph: commits carry their parents for it. */
+  readonly graph?: boolean;
 }
 
 export type PullRequestState = "open" | "draft" | "merged" | "closed";
