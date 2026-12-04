@@ -1,3 +1,4 @@
+import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView as PanelAwareScrollView, copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { InlineMarkdown } from "../markdown";
 import React, { useCallback, useMemo, useState } from "react";
@@ -130,40 +131,26 @@ export function Table({ props }: { props: Props }) {
 interface ParsedSeries {
   name: string;
   values: (number | null)[];
-  tone: Tone;
+  /** A status tone the spec gave this series (`{values, tone: "bad"}`); null for an ordinary series. */
+  tone: Tone | null;
 }
 
+/**
+ * A chart's series: a plain list is one series; an object names them, each a list or
+ * `{values, tone}`. Only a tone the spec gives sticks: status colours mean status, so ordinary
+ * series take the categorical palette in order instead.
+ */
 function parseChartSeries(raw: unknown): ParsedSeries[] {
-  if (Array.isArray(raw)) {
-    return [
-      {
-        name: "Value",
-        values: raw.map((v) => finiteNumber(v)),
-        tone: "info",
-      },
-    ];
-  }
-  if (isObject(raw)) {
-    const tones: Tone[] = ["info", "good", "warn", "bad", "neutral"];
-    return Object.entries(raw).map(([name, entry], idx) => {
-      if (Array.isArray(entry)) {
-        return {
-          name,
-          values: entry.map((v) => finiteNumber(v)),
-          tone: tones[idx % tones.length]!,
-        };
-      }
-      if (isObject(entry) && Array.isArray(entry.values)) {
-        return {
-          name,
-          values: entry.values.map((v) => finiteNumber(v)),
-          tone: tone(entry.tone as never),
-        };
-      }
-      return { name, values: [], tone: tones[idx % tones.length]! };
-    });
-  }
-  return [];
+  if (Array.isArray(raw)) return [{ name: "Value", values: raw.map((v) => finiteNumber(v)), tone: null }];
+  if (!isObject(raw)) return [];
+  return Object.entries(raw).map(([name, entry]) => {
+    if (Array.isArray(entry)) return { name, values: entry.map((v) => finiteNumber(v)), tone: null };
+    if (isObject(entry) && Array.isArray(entry.values)) {
+      const given = entry.tone === undefined ? null : tone(entry.tone as never);
+      return { name, values: entry.values.map((v) => finiteNumber(v)), tone: given === "neutral" ? null : given };
+    }
+    return { name, values: [], tone: null };
+  });
 }
 
 export function Chart({ props }: { props: Props }) {
@@ -253,9 +240,17 @@ function useChartTheme() {
   );
 }
 
-/** The series a chart draws, coloured in fixed order; past the palette, series aren't drawn rather than repainted. */
-function colouredSeries(series: readonly ParsedSeries[], palette: readonly string[]) {
-  return series.slice(0, palette.length).map((s, idx) => ({ name: s.name, values: s.values, color: palette[idx]! }));
+/**
+ * The series a chart draws. Each takes the categorical slot of its position (so a filter never
+ * repaints the rest), or its status colour when the spec gave it a tone. Past the palette, series
+ * aren't drawn rather than repainted.
+ */
+function colouredSeries(series: readonly ParsedSeries[], palette: readonly string[], theme: PluginTheme) {
+  return series.slice(0, palette.length).map((s, idx) => ({
+    name: s.name,
+    values: s.values,
+    color: s.tone !== null ? toneColor(theme, s.tone) : palette[idx]!,
+  }));
 }
 
 /** A legend for two or more series (a single series is named by its card), and the unit. */
@@ -295,12 +290,17 @@ function ChartFrame({
   heightFor = lineChartHeight,
   legend,
   accessibilityLabel,
+  table,
 }: {
   build(width: number, height: number): ChartRender | null;
   heightFor?(width: number): number;
   legend?: React.ReactNode;
   accessibilityLabel: string;
+  /** The numbers behind the chart, shown on request: identity is never colour alone. */
+  table?: ChartTable;
 }) {
+  const { theme } = useUiRuntime();
+  const [showData, setShowData] = useState(false);
   const [width, setWidth] = useState(0);
   const [readout, setReadout] = useState<Readout | null>(null);
   const height = heightFor(width);
@@ -346,8 +346,34 @@ function ChartFrame({
           </>
         )}
       </TouchOwner>
+      {table ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showData }}
+          onPress={() => setShowData((open) => !open)}
+          hitSlop={8}
+          style={{ alignSelf: "flex-end", flexDirection: "row", alignItems: "center", gap: 4 }}
+        >
+          <Icon name="Table" size={12} color={theme.colors.foregroundMuted} />
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{showData ? "Hide data" : "Show data"}</Text>
+        </Pressable>
+      ) : null}
+      {table && showData ? <Table props={{ columns: table.columns, rows: table.rows }} /> : null}
     </View>
   );
+}
+
+/** A chart's numbers as a table: a column for the labels, one per series. */
+interface ChartTable {
+  columns: string[];
+  rows: string[][];
+}
+
+function chartTable(labelHeader: string, labels: readonly string[], series: readonly { name: string; values: readonly (number | null)[] }[], format: (v: number) => string): ChartTable {
+  return {
+    columns: [labelHeader, ...series.map((s) => s.name)],
+    rows: labels.map((label, i) => [label, ...series.map((s) => (s.values[i] === null || s.values[i] === undefined ? "—" : format(s.values[i]!)))]),
+  };
 }
 
 /** The read-out: a crosshair or a band, the marks under the pointer ringed, and a tooltip beside them. */
@@ -442,8 +468,8 @@ function ReadoutLayer({ readout, width, height }: { readout: Readout; width: num
 
 /** Bar charts: columns, or horizontal bars when the category names don't fit; side by side or `stacked`. */
 function SvgBarChart({ labels, series, unit, stacked }: { labels: string[]; series: ParsedSeries[]; unit: string; stacked: boolean }) {
-  const { palette, inks } = useChartTheme();
-  const drawn = useMemo(() => colouredSeries(series, palette), [series, palette]);
+  const { palette, inks, theme } = useChartTheme();
+  const drawn = useMemo(() => colouredSeries(series, palette, theme), [series, palette, theme]);
   const format = useCallback((v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v)), [unit]);
   const build = useCallback(
     (width: number, height: number) => barChart({ labels, series: drawn, width, height, inks, stacked, format }),
@@ -458,6 +484,7 @@ function SvgBarChart({ labels, series, unit, stacked }: { labels: string[]; seri
       build={build}
       heightFor={heightFor}
       legend={<ChartLegend series={drawn} unit={unit} swatch="box" />}
+      table={chartTable("", labels, drawn, format)}
       accessibilityLabel={`${stacked ? "Stacked bar" : "Bar"} chart of ${drawn.map((s) => s.name).join(", ")} across ${labels.length} categories`}
     />
   );
@@ -465,8 +492,8 @@ function SvgBarChart({ labels, series, unit, stacked }: { labels: string[]; seri
 
 /** Scatter (the labels are the x values) and radar charts: one frame each, read out by nearest dot or spoke. */
 function SvgPointChart({ kind, labels, series, unit }: { kind: "scatter" | "radar"; labels: string[]; series: ParsedSeries[]; unit: string }) {
-  const { palette, inks } = useChartTheme();
-  const drawn = useMemo(() => colouredSeries(series, palette), [series, palette]);
+  const { palette, inks, theme } = useChartTheme();
+  const drawn = useMemo(() => colouredSeries(series, palette, theme), [series, palette, theme]);
   const format = useCallback((v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v)), [unit]);
   const build = useCallback(
     (width: number, height: number) =>
@@ -482,6 +509,7 @@ function SvgPointChart({ kind, labels, series, unit }: { kind: "scatter" | "rada
       build={build}
       heightFor={heightFor}
       legend={<ChartLegend series={drawn} unit={unit} swatch={kind === "scatter" ? "dot" : "box"} />}
+      table={chartTable(kind === "scatter" ? "x" : "", labels, drawn, format)}
       accessibilityLabel={`${kind === "scatter" ? "Scatter" : "Radar"} chart of ${drawn.map((s) => s.name).join(", ")}`}
     />
   );
@@ -501,8 +529,8 @@ function SvgLineChart({
   area?: boolean;
   stacked?: boolean;
 }) {
-  const { palette, inks } = useChartTheme();
-  const drawn = useMemo(() => colouredSeries(series, palette), [series, palette]);
+  const { palette, inks, theme } = useChartTheme();
+  const drawn = useMemo(() => colouredSeries(series, palette, theme), [series, palette, theme]);
   const format = useCallback((v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v)), [unit]);
   const build = useCallback(
     (width: number, height: number) => lineChart({ labels, series: drawn, width, height, inks, area, stacked, format }),
@@ -513,6 +541,7 @@ function SvgLineChart({
     <ChartFrame
       build={build}
       legend={<ChartLegend series={drawn} unit={unit} swatch={area || stacked ? "box" : "line"} />}
+      table={chartTable("", labels, drawn, format)}
       accessibilityLabel={`${kind} of ${drawn.map((s) => s.name).join(", ")} over ${labels.length} points`}
     />
   );
@@ -852,7 +881,10 @@ export function SegmentedBar({ props }: { props: Props }) {
     return [{ label: text(rec.label), value: val, tone: tone(rec.tone) }];
   });
   const shares = percentages(parts.map((p) => p.value));
-  const tones: Tone[] = ["info", "good", "warn", "bad", "neutral"];
+  const { palette } = useChartTheme();
+  // A part's tone is its status colour; parts without one take the categorical slots in order.
+  const partColor = (part: { tone: Tone }, idx: number) =>
+    part.tone === "neutral" ? palette[idx % palette.length]! : toneColor(theme, part.tone);
 
   return (
     <View style={{ gap: 8 }}>
@@ -867,13 +899,12 @@ export function SegmentedBar({ props }: { props: Props }) {
         }}
       >
         {parts.map((part, idx) => {
-          const t = part.tone === "neutral" ? tones[idx % tones.length]! : part.tone;
           return (
             <View
               key={idx}
               style={{
                 flex: Math.max(1, shares[idx] ?? 1),
-                backgroundColor: toneColor(theme, t),
+                backgroundColor: partColor(part, idx),
               }}
             />
           );
@@ -881,10 +912,9 @@ export function SegmentedBar({ props }: { props: Props }) {
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
         {parts.map((part, idx) => {
-          const t = part.tone === "neutral" ? tones[idx % tones.length]! : part.tone;
           return (
             <View key={idx} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: toneColor(theme, t) }} />
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: partColor(part, idx) }} />
               <Text style={{ color: theme.colors.foreground, fontSize: 12 }}>
                 {part.label}:{" "}
                 <Text style={{ color: theme.colors.foregroundMuted }}>
