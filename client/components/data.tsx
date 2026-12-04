@@ -1,7 +1,7 @@
 import { Icon, ScrollView as PanelAwareScrollView, copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { InlineMarkdown } from "../markdown";
 import React, { useMemo, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollView as RNScrollView } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { percentages, pieSlices } from "../../shared/logic/chartMath";
 import { lineChartBody, lineChartLayout, luminance, nearestIndex, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg } from "../../shared/logic/svg-chart";
@@ -491,37 +491,38 @@ function SvgLineChart({ labels, series, unit }: { labels: string[]; series: Pars
           : web
             ? domElement("div", { style: { width, height }, dangerouslySetInnerHTML: { __html: rectSvg(body, width, height) } })
             : <Icon icon={{ svg: squareSvg(body, width) }} size={width} />}
-        {/* The read-out layer: hover on the web; tap and drag on a phone, giving way to a scroll. */}
-        <View
-          style={StyleSheet.absoluteFill}
-          onStartShouldSetResponder={() => true}
-          onResponderTerminationRequest={() => true}
-          onResponderGrant={(event) => pick(event.nativeEvent.locationX)}
-          onResponderMove={(event) => pick(event.nativeEvent.locationX)}
-          {...(web
-            ? {
-                onPointerMove: (event: { nativeEvent: { offsetX?: number; locationX?: number } }) =>
-                  pick(event.nativeEvent.offsetX ?? event.nativeEvent.locationX),
-                onPointerLeave: () => setActive(null),
-              }
-            : {})}
-        >
-          {readout}
-        </View>
+        {web ? (
+          // The web: hover, and press for touch screens running the web app.
+          <View
+            style={StyleSheet.absoluteFill}
+            onStartShouldSetResponder={() => true}
+            onResponderTerminationRequest={() => true}
+            onResponderGrant={(event) => pick(event.nativeEvent.locationX)}
+            onResponderMove={(event) => pick(event.nativeEvent.locationX)}
+            {...{
+              onPointerMove: (event: { nativeEvent: { offsetX?: number; locationX?: number } }) =>
+                pick(event.nativeEvent.offsetX ?? event.nativeEvent.locationX),
+              onPointerLeave: () => setActive(null),
+            }}
+          >
+            {readout}
+          </View>
+        ) : (
+          <>
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              {readout}
+            </View>
+            <TouchScrubber width={width} onPick={pick} />
+          </>
+        )}
       </TouchOwner>
     </View>
   );
 }
 
-/**
- * The chart's box. On a phone, a drag across the chart would also be read as Paseo's swipe to open
- * the sidebar or a panel. Paseo's own horizontal ScrollView (the plugin SDK's) keeps the touches
- * that start on it from those gestures, so on iOS and Android the chart sits in one, sized to the
- * chart so it never scrolls; a vertical scroll still moves the chat.
- */
+/** The chart's box: its width is measured, its height fixed, anything past it clipped. */
 function TouchOwner({
   onWidth,
-  width,
   height,
   accessibilityLabel,
   children,
@@ -532,32 +533,79 @@ function TouchOwner({
   accessibilityLabel: string;
   children: React.ReactNode;
 }) {
-  const box = { width: width || "100%", height, overflow: "hidden" } as const;
-  if (Platform.OS === "web") {
-    return (
-      <View
-        onLayout={(event) => onWidth(Math.floor(event.nativeEvent.layout.width))}
-        style={{ height, overflow: "hidden" }}
-        accessibilityRole="image"
-        accessibilityLabel={accessibilityLabel}
-      >
-        {children}
-      </View>
-    );
-  }
+  return (
+    <View
+      onLayout={(event) => onWidth(Math.floor(event.nativeEvent.layout.width))}
+      style={{ height, overflow: "hidden" }}
+      accessibilityRole="image"
+      accessibilityLabel={accessibilityLabel}
+    >
+      {children}
+    </View>
+  );
+}
+
+/** How many chart widths the scrubber can travel either way from its rest in the middle. */
+const SCRUB_REACH = 1;
+
+/**
+ * Tap and drag on a phone without the drag also opening Paseo's sidebar or a panel. Those swipes
+ * are native gestures a plain view can't hold off, but Paseo's own horizontal ScrollView (the
+ * plugin SDK's) keeps every touch it scrolls with. So the input is a transparent horizontal
+ * scroller over the chart, three widths wide and resting in the middle: a tap reads where the
+ * finger landed, a drag turns how far it has scrolled into how far the finger moved, and on
+ * release it returns to the middle unseen. A vertical swipe still scrolls the chat.
+ */
+function TouchScrubber({ width, onPick }: { width: number; onPick(x: number): void }) {
+  const scroller = React.useRef<RNScrollView | null>(null);
+  const rest = width * SCRUB_REACH;
+  const offset = React.useRef(rest);
+  const start = React.useRef<{ x: number; offset: number } | null>(null);
+  const dragging = React.useRef(false);
+
+  const recenter = () => {
+    offset.current = rest;
+    scroller.current?.scrollTo({ x: rest, animated: false });
+  };
+  // Back to the middle whenever the width changes (and on first layout, for Android).
+  React.useEffect(() => {
+    if (width > 0) recenter();
+  }, [width]);
+
+  if (width <= 0) return null;
   return (
     <PanelAwareScrollView
+      ref={scroller}
       horizontal
+      style={StyleSheet.absoluteFill}
+      contentContainerStyle={{ width: width * (1 + 2 * SCRUB_REACH) }}
+      contentOffset={{ x: rest, y: 0 }}
+      showsHorizontalScrollIndicator={false}
       bounces={false}
       overScrollMode="never"
-      showsHorizontalScrollIndicator={false}
-      onLayout={(event) => onWidth(Math.floor(event.nativeEvent.layout.width))}
-      style={{ height }}
-      contentContainerStyle={{ width: width || undefined }}
+      decelerationRate={0}
+      scrollEventThrottle={16}
+      onTouchStart={(event) => {
+        // Inside the content, so the finger's x on the chart is its x less how far it's scrolled.
+        const x = event.nativeEvent.locationX - offset.current;
+        start.current = { x, offset: offset.current };
+        onPick(x);
+      }}
+      onScrollBeginDrag={() => {
+        dragging.current = true;
+      }}
+      onScroll={(event) => {
+        offset.current = event.nativeEvent.contentOffset.x;
+        // A finger moving right scrolls the content back: the chart x moves the other way.
+        if (dragging.current && start.current) onPick(start.current.x + (start.current.offset - offset.current));
+      }}
+      onScrollEndDrag={() => {
+        dragging.current = false;
+        recenter();
+      }}
+      onMomentumScrollEnd={recenter}
     >
-      <View style={box} accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
-        {children}
-      </View>
+      <View style={{ width: width * (1 + 2 * SCRUB_REACH), height: "100%" }} />
     </PanelAwareScrollView>
   );
 }
