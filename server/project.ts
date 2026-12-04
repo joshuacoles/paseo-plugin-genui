@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { open } from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type {
@@ -81,14 +83,20 @@ export async function detectGitBranches(cwd: string): Promise<
   const checkout = head === null ? "unborn" : branch !== null ? "branch" : "detached";
 
   const originHead = await runGit(cwd, ["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"]);
-  const defaultBranch = originHead.ok ? originHead.stdout.trim().replace(/^origin\//, "") : "";
+  const upstreamHead = originHead.ok
+    ? originHead
+    : await runGit(cwd, ["symbolic-ref", "--short", "-q", "refs/remotes/upstream/HEAD"]);
+  const defaultBranch = upstreamHead.ok ? upstreamHead.stdout.trim().replace(/^(?:origin|upstream)\//, "") : "";
   const { base, baseRef } = await closestBase(cwd, branch, head !== null, defaultBranch);
   return { ok: true, branch, head, base, baseRef, checkout };
 }
 
 const BASE_CANDIDATES = ["main", "master", "dev", "develop"];
 
-/** Feature branches often fork from dev rather than the default branch, so pick the candidate fewest commits behind HEAD. */
+/**
+ * Feature branches often fork from dev rather than the default branch, so pick the candidate fewest commits behind HEAD.
+ * In a fork, `upstream/<name>` competes too: the fork's own main can lag the project's, which would pad the diff.
+ */
 async function closestBase(
   cwd: string,
   branch: string | null,
@@ -96,8 +104,8 @@ async function closestBase(
   defaultBranch: string,
 ): Promise<{ base: string; baseRef: string }> {
   const names = [...new Set([defaultBranch, ...BASE_CANDIDATES].filter(Boolean))];
-  // Both the remote and local ref of each name compete, so neither a stale origin nor a stale local copy wins.
-  const refs = names.flatMap((name) => [`origin/${name}`, name].map((ref) => ({ name, ref })));
+  // The remote and local refs of each name compete, so neither a stale origin nor a stale local copy wins.
+  const refs = names.flatMap((name) => [`origin/${name}`, `upstream/${name}`, name].map((ref) => ({ name, ref })));
   const resolved = await Promise.all(
     refs.map(async (c) => ((await runGit(cwd, ["rev-parse", "--verify", "-q", `${c.ref}^{commit}`])).ok ? c : null)),
   );
@@ -121,7 +129,8 @@ async function closestBase(
   );
   const pool = scored.some((c) => !c.mergedIn) ? scored.filter((c) => !c.mergedIn) : scored;
   const best = pool.reduce((a, b) => (b.ahead < a.ahead ? b : a));
-  return { base: best.name, baseRef: best.ref };
+  // Name the fork's parent where it won, so the header says what the diff is against.
+  return { base: best.ref.startsWith("upstream/") ? best.ref : best.name, baseRef: best.ref };
 }
 
 function mapStatusChar(code: string): ChangeKind {
@@ -269,6 +278,7 @@ function demoPullRequest(): PullRequestResult {
         pending: 0,
         total: 6,
       },
+      failedChecks: [],
       review: {
         state: "approved",
         requests: 0,
@@ -385,6 +395,7 @@ function demoEnvironments(): EnvironmentsResult {
             baseRef: "main",
             headRef: "feat/retry-after",
             checks: { state: "passing", passed: 6, failed: 0, pending: 0, total: 6 },
+            failedChecks: [],
             review: { state: "approved", requests: 0 },
             mergeability: "mergeable",
             attention: "ready_to_merge",
@@ -456,7 +467,7 @@ export async function readProjectChanges(
   if (isSyntheticGalleryAgent(agentId)) return demoChanges(target, filter);
 
   const cwd = await resolveAgentCwd(paseo, agentId);
-  if (!cwd) return demoChanges(target, filter);
+  if (!cwd) return failure("no-environment", "Couldn't find this agent's workspace, so there is nothing to read");
 
   const gitInfo = await detectGitBranches(cwd);
   if (!gitInfo.ok) return gitInfo;
@@ -489,8 +500,11 @@ export async function readProjectChanges(
       base: gitInfo.base,
       onBase: false,
     };
-    diffArgs = ["diff", `${gitInfo.baseRef}...HEAD`, "--unified=3"];
-    numstatArgs = ["diff", `${gitInfo.baseRef}...HEAD`, "--numstat", "--find-renames"];
+    // From where the branch forked to the working tree: its commits and what isn't committed yet.
+    const forkPoint = await runGit(cwd, ["merge-base", gitInfo.baseRef, "HEAD"]);
+    const from = forkPoint.ok ? forkPoint.stdout.trim() : `${gitInfo.baseRef}...HEAD`;
+    diffArgs = ["diff", from, "--unified=3"];
+    numstatArgs = ["diff", from, "--numstat", "--find-renames"];
   }
 
   const [numstatRes, nameStatusRes, patchRes] = await Promise.all([
@@ -535,10 +549,20 @@ export async function readProjectChanges(
     });
   }
 
+  // A diff against the working tree still skips files git doesn't track; add them as new files.
+  const untrackedPatches: FilePatch[] = [];
+  let listTruncated = false;
+  if (target.kind !== "commit") {
+    const untracked = await readUntracked(cwd);
+    listTruncated = untracked.truncated;
+    allFiles.push(...untracked.files);
+    untrackedPatches.push(...untracked.patches);
+  }
+
   const files = allFiles.filter(
     (f) => matchesPathFilter(f.path, filter) || (f.previousPath !== null && matchesPathFilter(f.previousPath, filter)),
   );
-  const patches = parseUnifiedPatches(patchRes.ok ? patchRes.stdout : "").filter((p) =>
+  const patches = [...parseUnifiedPatches(patchRes.ok ? patchRes.stdout : ""), ...untrackedPatches].filter((p) =>
     files.some((f) => f.path === p.path),
   );
 
@@ -548,12 +572,62 @@ export async function readProjectChanges(
     files,
     totalFiles: allFiles.length,
     filter,
-    listTruncated: false,
+    listTruncated,
     patches,
     livePatches: true,
     takenAt: Date.now(),
     stored: false,
   };
+}
+
+/** Untracked files listed at most; past this the list says it was cut short. */
+const MAX_UNTRACKED = 200;
+/** Untracked files larger than this are listed without their text. */
+const MAX_UNTRACKED_BYTES = 256 * 1024;
+
+/** New files git doesn't track yet (ignored ones left out), each as an addition with its text as the patch. */
+export async function readUntracked(
+  cwd: string,
+): Promise<{ files: ChangedFile[]; patches: FilePatch[]; truncated: boolean }> {
+  const listed = await runGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  if (!listed.ok) return { files: [], patches: [], truncated: false };
+  const all = listed.stdout.split("\0").filter((entry) => entry !== "");
+  const paths = all.slice(0, MAX_UNTRACKED);
+  const files: ChangedFile[] = [];
+  const patches: FilePatch[] = [];
+  await Promise.all(
+    paths.map(async (relative) => {
+      let content: Buffer | null = null;
+      try {
+        const handle = await open(path.join(cwd, relative), "r");
+        try {
+          const { size } = await handle.stat();
+          if (size <= MAX_UNTRACKED_BYTES) content = await handle.readFile();
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        return;
+      }
+      const binary = content !== null && content.includes(0);
+      const text = content === null || binary ? null : content.toString("utf8");
+      const lines = text === null || text === "" ? [] : text.replace(/\n$/, "").split("\n");
+      files.push({
+        path: relative,
+        previousPath: null,
+        kind: "added",
+        additions: lines.length,
+        deletions: 0,
+        untracked: true,
+        diff: binary ? "binary" : text === null ? "too-large" : "inline",
+      });
+      if (lines.length > 0) {
+        patches.push({ path: relative, patch: [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((line) => `+${line}`)].join("\n"), truncated: false });
+      }
+    }),
+  );
+  files.sort((a, b) => a.path.localeCompare(b.path));
+  return { files, patches, truncated: all.length > paths.length };
 }
 
 function parseUnifiedPatches(rawDiff: string): FilePatch[] {
@@ -591,7 +665,7 @@ export async function readProjectPatches(
 export async function readProjectCommits(paseo: PaseoApi, agentId: string): Promise<CommitsResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoCommits();
   const cwd = await resolveAgentCwd(paseo, agentId);
-  if (!cwd) return demoCommits();
+  if (!cwd) return failure("no-environment", "Couldn't find this agent's workspace, so there is nothing to read");
 
   const gitInfo = await detectGitBranches(cwd);
   if (!gitInfo.ok) return gitInfo;
@@ -642,110 +716,138 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
   };
 }
 
+const PR_FIELDS =
+  "number,title,url,state,isDraft,baseRefName,headRefName,reviewDecision,reviewRequests,mergeStateStatus,statusCheckRollup,updatedAt,autoMergeRequest";
+
 export async function readProjectPullRequest(paseo: PaseoApi, agentId: string): Promise<PullRequestResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoPullRequest();
   const cwd = await resolveAgentCwd(paseo, agentId);
-  if (!cwd) return demoPullRequest();
+  if (!cwd) return failure("no-environment", "Couldn't find this agent's workspace, so there is nothing to read");
 
   const gitInfo = await detectGitBranches(cwd);
   if (!gitInfo.ok) return gitInfo;
 
+  let stdout: string;
   try {
-    const { stdout } = await execFileAsync(
-      "gh",
-      [
-        "pr",
-        "view",
-        "--json",
-        "number,title,url,state,isDraft,baseRefName,headRefName,reviewDecision,reviewRequests,mergeStateStatus,statusCheckRollup,updatedAt,autoMergeRequest",
-      ],
-      { cwd, timeout: 10_000 },
-    );
-    const pr = JSON.parse(stdout) as Record<string, unknown>;
-    const rawState = String(pr.state ?? "OPEN").toUpperCase();
-    const state: PullRequestInfo["state"] =
-      rawState === "MERGED" ? "merged" : rawState === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
-    const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
-    let passed = 0;
-    let failed = 0;
-    let pending = 0;
-    for (const check of rollup) {
-      if (typeof check !== "object" || check === null) continue;
-      const c = check as Record<string, unknown>;
-      const conclusion = String(c.conclusion ?? c.state ?? "").toUpperCase();
-      if (conclusion === "SUCCESS" || conclusion === "NEUTRAL" || conclusion === "SKIPPED") passed++;
-      else if (conclusion === "FAILURE" || conclusion === "ERROR" || conclusion === "TIMED_OUT") failed++;
-      else pending++;
-    }
-    const total = passed + failed + pending;
-    const checksState: PullRequestInfo["checks"]["state"] =
-      total === 0 ? "no_checks" : failed > 0 ? "failing" : pending > 0 ? "pending" : "passing";
-    const decision = String(pr.reviewDecision ?? "").toUpperCase();
-    const reviewRequests = Array.isArray(pr.reviewRequests) ? pr.reviewRequests.length : 0;
-    const reviewState: PullRequestInfo["review"]["state"] =
-      decision === "APPROVED"
-        ? "approved"
-        : decision === "CHANGES_REQUESTED"
-          ? "changes_requested"
-          : reviewRequests > 0
-            ? "review_requested"
-            : decision === "REVIEW_REQUIRED"
-              ? "review_required"
-              : "none";
-    const mergeStatus = String(pr.mergeStateStatus ?? "").toUpperCase();
-    const mergeability: PullRequestInfo["mergeability"] =
-      mergeStatus === "CLEAN" || mergeStatus === "HAS_HOOKS"
-        ? "mergeable"
-        : mergeStatus === "DIRTY"
-          ? "conflicts"
-          : mergeStatus === "BLOCKED"
-            ? "blocked"
-            : "unknown";
-    const attention: PullRequestInfo["attention"] =
-      state === "merged"
-        ? "merged"
-        : state === "closed"
-          ? "closed"
-          : state === "draft"
-            ? "draft"
-            : mergeability === "conflicts"
-              ? "conflicts"
-              : checksState === "failing"
-                ? "checks_failed"
-                : reviewState === "changes_requested"
-                  ? "changes_requested"
-                  : reviewState === "approved" && checksState === "passing"
-                    ? "ready_to_merge"
-                    : "review_requested";
-
-    return {
-      ok: true,
-      branch: gitInfo.branch,
-      pullRequest: {
-        number: Number(pr.number) || 0,
-        title: String(pr.title ?? ""),
-        url: String(pr.url ?? ""),
-        state,
-        baseRef: String(pr.baseRefName ?? gitInfo.base),
-        headRef: String(pr.headRefName ?? gitInfo.branch ?? ""),
-        checks: { state: checksState, passed, failed, pending, total },
-        review: { state: reviewState, requests: reviewRequests },
-        mergeability,
-        attention,
-        autoMerge: Boolean(pr.autoMergeRequest),
-        inMergeQueue: false,
-        updatedAt: typeof pr.updatedAt === "string" ? Date.parse(pr.updatedAt) : null,
-      },
-      fetchedAt: Date.now(),
-    };
-  } catch {
-    return {
-      ok: true,
-      branch: gitInfo.branch,
-      pullRequest: null,
-      fetchedAt: Date.now(),
-    };
+    ({ stdout } = await execFileAsync("gh", ["pr", "view", "--json", PR_FIELDS], { cwd, timeout: 10_000 }));
+  } catch (cause) {
+    const problem = pullRequestProblem(cause);
+    if (problem === null) return { ok: true, branch: gitInfo.branch, pullRequest: null, fetchedAt: Date.now() };
+    return failure("unavailable", problem);
   }
+  let pr: Record<string, unknown>;
+  try {
+    pr = JSON.parse(stdout) as Record<string, unknown>;
+  } catch {
+    return failure("unavailable", "gh pr view answered with something that isn't JSON");
+  }
+  return {
+    ok: true,
+    branch: gitInfo.branch,
+    pullRequest: pullRequestInfo(pr, gitInfo.base, gitInfo.branch),
+    fetchedAt: Date.now(),
+  };
+}
+
+/**
+ * Why `gh pr view` failed, for the user; null when it only says the branch has
+ * no pull request, which is an answer rather than a failure.
+ */
+export function pullRequestProblem(cause: unknown): string | null {
+  const error = cause as { code?: unknown; stderr?: unknown; message?: unknown; killed?: unknown } | null;
+  if (error?.code === "ENOENT") return "The GitHub CLI (gh) isn't installed, so the pull request can't be read";
+  if (error?.killed === true) return "gh took too long to answer";
+  const stderr = typeof error?.stderr === "string" ? error.stderr : "";
+  const said = (stderr.trim() || (typeof error?.message === "string" ? error.message : String(cause))).trim();
+  if (/no (?:open )?pull requests? found/i.test(said)) return null;
+  if (/gh auth login|not logged in|authentication/i.test(said)) return "gh isn't logged in to GitHub: run `gh auth login`";
+  const first = said.split("\n").find((line) => line.trim() !== "") ?? said;
+  return `Couldn't read the pull request: ${first.trim()}`;
+}
+
+/** `gh pr view --json` output as the card shows it. */
+export function pullRequestInfo(pr: Record<string, unknown>, base: string, branch: string | null): PullRequestInfo {
+  const rawState = String(pr.state ?? "OPEN").toUpperCase();
+  const state: PullRequestInfo["state"] =
+    rawState === "MERGED" ? "merged" : rawState === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
+  const rollup = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
+  let passed = 0;
+  let pending = 0;
+  const failedChecks: { name: string; url: string | null }[] = [];
+  for (const check of rollup) {
+    if (typeof check !== "object" || check === null) continue;
+    const c = check as Record<string, unknown>;
+    const conclusion = String(c.conclusion || c.state || "").toUpperCase();
+    if (conclusion === "SUCCESS" || conclusion === "NEUTRAL" || conclusion === "SKIPPED") passed++;
+    else if (["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(conclusion)) {
+      const url = typeof c.detailsUrl === "string" ? c.detailsUrl : typeof c.targetUrl === "string" ? c.targetUrl : null;
+      failedChecks.push({ name: String(c.name ?? c.context ?? "check"), url: url && /^https:\/\//.test(url) ? url : null });
+    } else pending++;
+  }
+  const failed = failedChecks.length;
+  const total = passed + failed + pending;
+  const checksState: PullRequestInfo["checks"]["state"] =
+    total === 0 ? "no_checks" : failed > 0 ? "failing" : pending > 0 ? "pending" : "passing";
+  const decision = String(pr.reviewDecision ?? "").toUpperCase();
+  const reviewRequests = Array.isArray(pr.reviewRequests) ? pr.reviewRequests.length : 0;
+  const reviewState: PullRequestInfo["review"]["state"] =
+    decision === "APPROVED"
+      ? "approved"
+      : decision === "CHANGES_REQUESTED"
+        ? "changes_requested"
+        : reviewRequests > 0
+          ? "review_requested"
+          : decision === "REVIEW_REQUIRED"
+            ? "review_required"
+            : "none";
+  const mergeStatus = String(pr.mergeStateStatus ?? "").toUpperCase();
+  const mergeability: PullRequestInfo["mergeability"] =
+    mergeStatus === "CLEAN" || mergeStatus === "HAS_HOOKS" || mergeStatus === "UNSTABLE"
+      ? "mergeable"
+      : mergeStatus === "DIRTY"
+        ? "conflicts"
+        : mergeStatus === "BLOCKED"
+          ? "blocked"
+          : mergeStatus === "DRAFT"
+            ? "draft"
+            : "unknown";
+  const attention: PullRequestInfo["attention"] =
+    state === "merged"
+      ? "merged"
+      : state === "closed"
+        ? "closed"
+        : state === "draft"
+          ? "draft"
+          : mergeability === "conflicts"
+            ? "conflicts"
+            : checksState === "failing"
+              ? "checks_failed"
+              : reviewState === "changes_requested"
+                ? "changes_requested"
+                : checksState === "pending"
+                  ? "checks_pending"
+                  : reviewState === "approved" && mergeability === "blocked"
+                    ? "blocked"
+                    : reviewState === "approved"
+                      ? "ready_to_merge"
+                      : "review_requested";
+  const updatedAt = typeof pr.updatedAt === "string" ? Date.parse(pr.updatedAt) : NaN;
+  return {
+    number: Number(pr.number) || 0,
+    title: String(pr.title ?? ""),
+    url: String(pr.url ?? ""),
+    state,
+    baseRef: String(pr.baseRefName ?? base),
+    headRef: String(pr.headRefName ?? branch ?? ""),
+    checks: { state: checksState, passed, failed, pending, total },
+    failedChecks,
+    review: { state: reviewState, requests: reviewRequests },
+    mergeability,
+    attention,
+    autoMerge: Boolean(pr.autoMergeRequest),
+    inMergeQueue: false,
+    updatedAt: Number.isFinite(updatedAt) ? updatedAt : null,
+  };
 }
 
 function mapAgentStatus(status: string): ThreadDisplayStatus {
@@ -853,7 +955,7 @@ export async function readProjectEnvironments(
       workspacesRes.entries.find((w) => w.id === ownAgent?.workspaceId) ??
       workspacesRes.entries[0] ??
       null;
-    if (!ownWorkspace) return demoEnvironments();
+    if (!ownWorkspace) return failure("no-environment", "Couldn't find this agent's workspace");
 
     const projectWorkspaces = workspacesRes.entries.filter(
       (w) => w.projectId === ownWorkspace.projectId,

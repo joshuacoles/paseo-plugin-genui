@@ -229,6 +229,8 @@ export interface PullRequestInfo {
     readonly pending: number;
     readonly total: number;
   };
+  /** The checks that failed, by name, with their page when GitHub gave one. */
+  readonly failedChecks: readonly { readonly name: string; readonly url: string | null }[];
   readonly review: { readonly state: ReviewState; readonly requests: number };
   readonly mergeability: MergeabilityState;
   readonly attention: PullRequestAttention;

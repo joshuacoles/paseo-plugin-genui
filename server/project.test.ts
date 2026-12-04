@@ -1,9 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { detectGitBranches } from "./project";
+import {
+  detectGitBranches,
+  pullRequestInfo,
+  pullRequestProblem,
+  readProjectChanges,
+  readProjectCommits,
+  readProjectPullRequest,
+} from "./project";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -67,6 +74,18 @@ describe("detectGitBranches", () => {
     expect(info.ok && info.baseRef).toBe("dev");
   });
 
+  it("prefers upstream/main when the fork's origin/main and local main lag behind", async () => {
+    const { dir, git, commit } = repo();
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    for (const n of ["u1", "u2", "u3"]) commit(n);
+    git("update-ref", "refs/remotes/upstream/main", "HEAD");
+    git("checkout", "-q", "-b", "feat/x");
+    commit("mine");
+    git("branch", "-f", "main", "refs/remotes/origin/main");
+    const info = await detectGitBranches(dir);
+    expect(info.ok && [info.base, info.baseRef]).toEqual(["upstream/main", "upstream/main"]);
+  });
+
   it("keeps main for a branch from main that is already merged into dev", async () => {
     const { dir, git, commit } = repo();
     git("checkout", "-q", "-b", "fix/thing");
@@ -77,5 +96,164 @@ describe("detectGitBranches", () => {
     git("checkout", "-q", "fix/thing");
     const info = await detectGitBranches(dir);
     expect(info.ok && info.base).toBe("main");
+  });
+});
+
+let agentCount = 0;
+/** A Paseo API whose agent works in `cwd` (null: an agent whose workspace can't be found). Each call is a new agent, so the cwd cache doesn't carry over. */
+function paseoAt(cwd: string | null) {
+  const paseo = {
+    agents: { ref: () => ({ current: () => (cwd === null ? null : { cwd }), refresh: async () => null }) },
+  } as unknown as Parameters<typeof readProjectChanges>[0];
+  return { paseo, agentId: `agent-test-${Date.now()}-${agentCount++}` };
+}
+
+/** main with `root`; feat/x with a commit `mine`, `root` edited, an untracked file and an ignored one. */
+function branchWithWork() {
+  const { dir, git, commit } = repo();
+  writeFileSync(join(dir, ".gitignore"), "ignored/\n");
+  git("add", ".gitignore");
+  git("commit", "-q", "-m", "ignore");
+  git("checkout", "-q", "-b", "feat/x");
+  commit("mine");
+  writeFileSync(join(dir, "root"), "root\nedited\n");
+  writeFileSync(join(dir, "new.txt"), "one\ntwo\n");
+  mkdirSync(join(dir, "ignored"));
+  writeFileSync(join(dir, "ignored", "x.txt"), "x");
+  return { dir, git };
+}
+
+describe("readProjectChanges", () => {
+  it("shows the branch's commits, uncommitted edits and untracked files by default", async () => {
+    const { dir } = branchWithWork();
+    const { paseo, agentId } = paseoAt(dir);
+    const changes = await readProjectChanges(paseo, agentId, null, null);
+    if (!changes.ok) throw new Error(changes.message);
+    expect(changes.scope).toMatchObject({ kind: "branch", base: "main", onBase: false });
+    expect(changes.files.map((f) => [f.path, f.kind, f.untracked])).toEqual([
+      ["mine", "added", false],
+      ["root", "modified", false],
+      ["new.txt", "added", true],
+    ]);
+    expect(changes.patches.find((p) => p.path === "new.txt")?.patch).toBe("@@ -0,0 +1,2 @@\n+one\n+two");
+  });
+
+  it("shows only what isn't committed for 'uncommitted'", async () => {
+    const { dir } = branchWithWork();
+    const { paseo, agentId } = paseoAt(dir);
+    const changes = await readProjectChanges(paseo, agentId, "uncommitted", null);
+    expect(changes.ok && changes.files.map((f) => f.path)).toEqual(["root", "new.txt"]);
+  });
+
+  it("shows one commit's files for a sha, without untracked ones", async () => {
+    const { dir } = branchWithWork();
+    const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir }).toString().trim();
+    const { paseo, agentId } = paseoAt(dir);
+    const changes = await readProjectChanges(paseo, agentId, sha, null);
+    expect(changes.ok && changes.files.map((f) => f.path)).toEqual(["mine"]);
+  });
+
+  it("keeps untracked files to the path filter", async () => {
+    const { dir } = branchWithWork();
+    const { paseo, agentId } = paseoAt(dir);
+    const changes = await readProjectChanges(paseo, agentId, null, ["new.txt"]);
+    expect(changes.ok && changes.files.map((f) => f.path)).toEqual(["new.txt"]);
+  });
+});
+
+describe("an agent whose workspace can't be found", () => {
+  it("gets an error, not demo data", async () => {
+    const reads = [
+      (p: ReturnType<typeof paseoAt>) => readProjectChanges(p.paseo, p.agentId, null, null),
+      (p: ReturnType<typeof paseoAt>) => readProjectCommits(p.paseo, p.agentId),
+      (p: ReturnType<typeof paseoAt>) => readProjectPullRequest(p.paseo, p.agentId),
+    ];
+    for (const read of reads) {
+      expect(await read(paseoAt(null))).toMatchObject({ ok: false, reason: "no-environment" });
+    }
+  });
+});
+
+describe("readProjectCommits", () => {
+  it("lists the branch's commits with how far it is ahead and behind", async () => {
+    const { dir, git, commit } = repo();
+    git("checkout", "-q", "-b", "feat/x");
+    commit("a");
+    commit("b");
+    git("checkout", "-q", "main");
+    commit("m1");
+    git("checkout", "-q", "feat/x");
+    const { paseo, agentId } = paseoAt(dir);
+    const commits = await readProjectCommits(paseo, agentId);
+    if (!commits.ok) throw new Error(commits.message);
+    expect(commits.commits.map((c) => c.subject)).toEqual(["b", "a"]);
+    expect([commits.ahead, commits.behind, commits.onBase]).toEqual([2, 1, false]);
+  });
+
+  it("lists the latest commits on the base branch itself", async () => {
+    const { dir, commit } = repo();
+    commit("m1");
+    const { paseo, agentId } = paseoAt(dir);
+    const commits = await readProjectCommits(paseo, agentId);
+    expect(commits.ok && [commits.onBase, commits.commits.map((c) => c.subject)]).toEqual([true, ["m1", "root"]]);
+  });
+});
+
+describe("pullRequestProblem", () => {
+  it("treats 'no pull request' as an answer, not a failure", () => {
+    expect(pullRequestProblem({ stderr: 'no pull requests found for branch "feat/x"\n' })).toBeNull();
+  });
+
+  it("says why gh failed", () => {
+    expect(pullRequestProblem({ code: "ENOENT" })).toMatch(/isn't installed/);
+    expect(pullRequestProblem({ stderr: "To get started with GitHub CLI, please run:  gh auth login" })).toMatch(/gh auth login/);
+    expect(pullRequestProblem({ killed: true })).toMatch(/too long/);
+    expect(pullRequestProblem({ stderr: "\nHTTP 502: Bad Gateway\nmore" })).toBe("Couldn't read the pull request: HTTP 502: Bad Gateway");
+  });
+});
+
+describe("pullRequestInfo", () => {
+  const base = { number: 7, title: "T", url: "https://github.com/a/b/pull/7", state: "OPEN", baseRefName: "main", headRefName: "feat/x" };
+
+  it("names the failing checks and says the checks need attention", () => {
+    const info = pullRequestInfo(
+      {
+        ...base,
+        mergeStateStatus: "UNSTABLE",
+        statusCheckRollup: [
+          { name: "lint", conclusion: "SUCCESS" },
+          { name: "test", conclusion: "FAILURE", detailsUrl: "https://ci/1" },
+          { context: "deploy", state: "ERROR", targetUrl: "javascript:alert(1)" },
+          { name: "e2e", conclusion: "", status: "IN_PROGRESS" },
+        ],
+      },
+      "main",
+      "feat/x",
+    );
+    expect(info.failedChecks).toEqual([
+      { name: "test", url: "https://ci/1" },
+      { name: "deploy", url: null },
+    ]);
+    expect(info.checks).toEqual({ state: "failing", passed: 1, failed: 2, pending: 1, total: 4 });
+    expect(info.attention).toBe("checks_failed");
+  });
+
+  it("is ready to merge when approved, clean and green", () => {
+    const info = pullRequestInfo(
+      { ...base, reviewDecision: "APPROVED", mergeStateStatus: "CLEAN", statusCheckRollup: [{ name: "ci", conclusion: "SUCCESS" }] },
+      "main",
+      "feat/x",
+    );
+    expect([info.attention, info.mergeability, info.review.state]).toEqual(["ready_to_merge", "mergeable", "approved"]);
+  });
+
+  it("waits for checks still running before anything else", () => {
+    const info = pullRequestInfo({ ...base, statusCheckRollup: [{ name: "ci", status: "QUEUED" }] }, "main", "feat/x");
+    expect(info.attention).toBe("checks_pending");
+  });
+
+  it("reads merged and closed pull requests", () => {
+    expect(pullRequestInfo({ ...base, state: "MERGED" }, "main", null).attention).toBe("merged");
+    expect(pullRequestInfo({ ...base, state: "CLOSED" }, "main", null).state).toBe("closed");
   });
 });

@@ -5,8 +5,14 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { acceptanceVerdict, checkLabel, readAcceptance, verdictLine } from "../../shared/core/acceptance";
 import { readCompare } from "../../shared/core/compare";
 import {
+  ATTENTION_LABEL,
+  CHECKS_LABEL,
   changeTotals,
   checkCounts,
+  MERGEABILITY_LABEL,
+  PR_STATE_LABEL,
+  relativeTime,
+  REVIEW_LABEL,
   parseChangesTarget,
   parseCommitLimit,
   parsePathFilter,
@@ -21,10 +27,10 @@ import {
 } from "../../shared/core/project";
 import { chainSummary, mismatchText, readProvenance } from "../../shared/core/provenance";
 import { analyse, countsText as werCountsText, formatWer, readTracks } from "../../shared/core/transcript";
-import { optionalText, type Props } from "../../shared/logic/values";
+import { optionalText, type Props, type Tone } from "../../shared/logic/values";
 import { useProjectRpc } from "../loaders";
 import { ErrorLine } from "../node-renderer";
-import { useUiRuntime } from "../runtime";
+import { toneColor, useUiRuntime } from "../runtime";
 import { LoadedImageView } from "./content";
 import { Diff } from "./data";
 
@@ -128,6 +134,12 @@ export function Changes({ props }: { props: Props }) {
             >
               <Text style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12, flex: 1 }}>
                 {file.path}
+                {file.untracked ? <Text style={{ color: theme.colors.foregroundMuted, fontFamily: undefined }}> · untracked</Text> : null}
+                {file.diff === "binary" || file.diff === "too-large" ? (
+                  <Text style={{ color: theme.colors.foregroundMuted, fontFamily: undefined }}>
+                    {file.diff === "binary" ? " · binary" : " · too large to show"}
+                  </Text>
+                ) : null}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12 }}>
                 <Text style={{ color: theme.colors.statusSuccess }}>+{file.additions}</Text>{" "}
@@ -142,6 +154,20 @@ export function Changes({ props }: { props: Props }) {
           </View>
         );
       })}
+      {state.listTruncated ? (
+        <Text
+          style={{
+            color: theme.colors.foregroundMuted,
+            fontSize: 12,
+            paddingHorizontal: 10,
+            paddingVertical: 8,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: theme.colors.border,
+          }}
+        >
+          Too many untracked files to list them all
+        </Text>
+      ) : null}
       {hiddenFiles > 0 ? (
         <Pressable
           onPress={() => setExpandedFor(requestKey)}
@@ -166,6 +192,7 @@ export function Commits({ props }: { props: Props }) {
   const projectRpc = useProjectRpc();
   const limitParsed = parseCommitLimit(props.limit);
   const [state, setState] = useState<CommitsResult | null>(null);
+  const [openSha, setOpenSha] = useState<string | null>(null);
 
   useEffect(() => {
     if (!limitParsed.ok) return;
@@ -191,6 +218,15 @@ export function Commits({ props }: { props: Props }) {
   if (!state.ok) return <ErrorLine message={state.message} />;
 
   const commits = limitParsed.value ? state.commits.slice(0, limitParsed.value) : state.commits;
+  const heading = state.onBase
+    ? `Latest on ${state.branch ?? state.base}`
+    : `${state.branch ?? (state.head === null ? "HEAD" : `detached ${state.head}`)} vs ${state.base}`;
+  const position = state.onBase || state.ahead === null ? null : `${state.ahead} ahead · ${state.behind ?? 0} behind`;
+  const total = state.commits.length;
+  const count =
+    commits.length < total
+      ? `${commits.length} of ${total}${state.commitsTruncated ? "+" : ""} commits`
+      : `${total}${state.commitsTruncated ? "+" : ""} commit${total === 1 ? "" : "s"}`;
 
   return (
     <View
@@ -205,43 +241,61 @@ export function Commits({ props }: { props: Props }) {
       <View
         style={{
           flexDirection: "row",
+          flexWrap: "wrap",
           justifyContent: "space-between",
+          gap: 8,
           paddingHorizontal: 10,
           paddingVertical: 8,
           borderBottomWidth: StyleSheet.hairlineWidth,
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
-          {state.branch ?? "HEAD"} vs {state.base}
-        </Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>{heading}</Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          {commits.length} commit{commits.length === 1 ? "" : "s"}
+          {position !== null ? `${position} · ` : ""}
+          {count}
         </Text>
       </View>
-      {commits.map((c, idx) => (
-        <View
-          key={c.sha}
-          style={{
-            flexDirection: "row",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 8,
-            paddingHorizontal: 10,
-            paddingVertical: 7,
-            borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
-            borderTopColor: theme.colors.border,
-          }}
-        >
-          <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 12 }}>
-            {c.shortSha}
-          </Text>
-          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>
-            {c.subject}
-          </Text>
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{c.author}</Text>
-        </View>
-      ))}
+      {commits.length === 0 ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 8 }}>
+          No commits on this branch yet
+        </Text>
+      ) : null}
+      {commits.map((c, idx) => {
+        const isOpen = openSha === c.sha;
+        return (
+          <View key={c.sha} style={{ borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: isOpen }}
+              onPress={() => setOpenSha(isOpen ? null : c.sha)}
+              style={{
+                flexDirection: "row",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+              }}
+            >
+              <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={12} color={theme.colors.foregroundMuted} />
+              <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 12 }}>{c.shortSha}</Text>
+              <Text numberOfLines={isOpen ? undefined : 1} style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>
+                {c.subject}
+              </Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+                {c.author}
+                {c.authoredAt > 0 ? ` · ${relativeTime(c.authoredAt * 1000, Date.now())}` : ""}
+              </Text>
+            </Pressable>
+            {isOpen ? (
+              <View style={{ paddingHorizontal: 10, paddingBottom: 8 }}>
+                <Changes props={{ target: c.sha }} />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -280,6 +334,26 @@ export function PullRequest() {
   }
 
   const pr = state.pullRequest;
+  const stateTone: Tone = pr.state === "merged" ? "info" : pr.state === "closed" ? "bad" : pr.state === "draft" ? "neutral" : "good";
+  const attention = ATTENTION_LABEL[pr.attention];
+  const attentionTone: Tone =
+    pr.attention === "ready_to_merge"
+      ? "good"
+      : pr.attention === "conflicts" || pr.attention === "checks_failed" || pr.attention === "changes_requested" || pr.attention === "blocked"
+        ? "bad"
+        : "warn";
+  const checksTone: Tone =
+    pr.checks.state === "failing" ? "bad" : pr.checks.state === "passing" ? "good" : pr.checks.state === "pending" ? "warn" : "neutral";
+  const reviewTone: Tone =
+    pr.review.state === "approved" ? "good" : pr.review.state === "changes_requested" ? "bad" : "neutral";
+  const open = pr.state === "open" || pr.state === "draft";
+  const counts = checkCounts(pr.checks);
+  const facts: { label: string; tone: Tone }[] = [
+    { label: counts === "" ? CHECKS_LABEL[pr.checks.state] : `${CHECKS_LABEL[pr.checks.state]}: ${counts}`, tone: checksTone },
+    { label: REVIEW_LABEL[pr.review.state], tone: reviewTone },
+    ...(open ? [{ label: MERGEABILITY_LABEL[pr.mergeability], tone: (pr.mergeability === "mergeable" ? "good" : pr.mergeability === "unknown" ? "neutral" : "bad") as Tone }] : []),
+    ...(pr.autoMerge ? [{ label: "Auto-merge on", tone: "info" as Tone }] : []),
+  ];
   return (
     <View
       style={{
@@ -291,19 +365,48 @@ export function PullRequest() {
         gap: 6,
       }}
     >
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <ExternalLink href={pr.url}>
-          <Text style={{ color: theme.colors.accent, fontSize: 13.5, fontWeight: "600" }}>
-            #{pr.number} {pr.title}
-          </Text>
-        </ExternalLink>
-        <Text style={{ color: theme.colors.statusSuccess, fontSize: 11.5, fontWeight: "600" }}>
-          {pr.state}
-        </Text>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <ExternalLink href={pr.url}>
+            <Text style={{ color: theme.colors.accent, fontSize: 13.5, fontWeight: "600" }}>
+              #{pr.number} {pr.title}
+            </Text>
+          </ExternalLink>
+        </View>
+        <Text style={{ color: toneColor(theme, stateTone), fontSize: 11.5, fontWeight: "600" }}>{PR_STATE_LABEL[pr.state]}</Text>
       </View>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-        {pr.headRef} → {pr.baseRef} · Checks: {checkCounts(pr.checks)} · Review: {pr.review.state}
+        {pr.headRef} → {pr.baseRef}
+        {pr.updatedAt !== null ? ` · updated ${relativeTime(pr.updatedAt, Date.now())}` : ""}
       </Text>
+      {attention !== null ? (
+        <Text style={{ color: toneColor(theme, attentionTone), fontSize: 12.5, fontWeight: "600" }}>{attention}</Text>
+      ) : null}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 2 }}>
+        {facts.map((fact) => (
+          <Text key={fact.label} style={{ color: toneColor(theme, fact.tone), fontSize: 12 }}>
+            {fact.label}
+          </Text>
+        ))}
+      </View>
+      {pr.failedChecks.length > 0 ? (
+        <View style={{ gap: 2 }}>
+          {pr.failedChecks.slice(0, 10).map((check, idx) =>
+            check.url !== null ? (
+              <ExternalLink key={`${check.name}:${idx}`} href={check.url}>
+                <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>✕ {check.name}</Text>
+              </ExternalLink>
+            ) : (
+              <Text key={`${check.name}:${idx}`} style={{ color: theme.colors.statusDanger, fontSize: 12 }}>
+                ✕ {check.name}
+              </Text>
+            ),
+          )}
+          {pr.failedChecks.length > 10 ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>and {pr.failedChecks.length - 10} more</Text>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
