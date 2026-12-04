@@ -1036,8 +1036,13 @@ export function fixThisMessage(item: Finding, path: string | null = item.file): 
   const rule = item.rule === null ? "" : ` (${item.rule})`;
   const where = findingLocation(item, path);
   const deferred = item.status === "deferred" ? ` — deferred to ${item.owner ?? "another owner"}` : "";
-  return `Fix ${title}${rule}${where === "" ? "" : ` at ${where}`}${deferred}`;
+  const proposal =
+    item.fix?.kind === "proposal" && item.fix.text.length <= PROPOSAL_IN_MESSAGE ? `. Suggested fix: ${item.fix.text}` : "";
+  return `Fix ${title}${rule}${where === "" ? "" : ` at ${where}`}${deferred}${proposal}`;
 }
+
+/** The longest reviewer proposal "Fix this" quotes; a longer one the agent reads from its own review. */
+const PROPOSAL_IN_MESSAGE = 300;
 
 /** Findings listed in a "Fix all" message before "… and N more". */
 const FIX_ALL_LINES = 40;
@@ -1072,6 +1077,56 @@ export function fixAllMessage(
     ...lines,
     ...(more > 0 ? [`… and ${more} more`] : []),
   ].join("\n");
+}
+
+/** What the "Fix all" button sends: only the findings that still need a fix; null when none do. */
+export function fixAllRequest(report: FindingsReport): string | null {
+  const open = report.findings.filter(needsFix);
+  return open.length === 0 ? null : fixAllMessage(open, report.scale, undefined, report.review?.subject ?? null);
+}
+
+/** `2 high · 1 medium`, most severe first; "" without findings. */
+export function severitySummary(findings: readonly Finding[], scale: SeverityScale): string {
+  const counts = countSeverities(findings);
+  return SEVERITIES.filter((severity) => counts[severity] > 0)
+    .map((severity) => severityCount(severity, scale, counts[severity]))
+    .join(" · ");
+}
+
+/** A fix the way a card shows it: prose, code, or a unified patch. */
+export type FixView =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "code"; readonly code: string }
+  | { readonly kind: "patch"; readonly patch: string };
+
+function positionText(position: FilePosition): string {
+  return "offset" in position ? `offset ${position.offset}` : `${position.line}:${position.column}`;
+}
+
+/**
+ * How to show `fix`. Edits become a patch when the file's text is known
+ * (`source`), and otherwise a line per edit: `Replace 12:5–12:7 with "==="`.
+ */
+export function fixView(fix: Fix, source: string | null = null, path: string | null = null): FixView {
+  switch (fix.kind) {
+    case "proposal":
+      return { kind: "text", text: fix.text };
+    case "code":
+      return { kind: "code", code: fix.code };
+    case "patch":
+      return { kind: "patch", patch: fix.patch };
+    case "edits": {
+      const patch = source !== null && path !== null ? editsPatch(source, path, fix.edits) : null;
+      if (patch !== null) return { kind: "patch", patch };
+      const lines = fix.edits.map((edit) => {
+        const range = `${positionText(edit.start)}–${positionText(edit.end)}`;
+        if (edit.text === "") return `Delete ${range}`;
+        const same = JSON.stringify(edit.start) === JSON.stringify(edit.end);
+        return `${same ? `Insert at ${positionText(edit.start)}` : `Replace ${range} with`} ${JSON.stringify(edit.text)}`;
+      });
+      return { kind: "code", code: lines.join("\n") };
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------

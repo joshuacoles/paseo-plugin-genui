@@ -1,7 +1,7 @@
 import { Icon, TextInput, copyText as copyToClipboard, useToast } from "@getpaseo/plugin/client/react-native";
 import { ExternalLink } from "@getpaseo/plugin/client/ui";
 import { InlineMarkdown } from "../markdown";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { formatRatio, readBenchmark } from "../../shared/core/benchmark";
 import {
@@ -15,10 +15,21 @@ import {
 import { groupOutdated, readDependencies } from "../../shared/core/dependencies";
 import {
   findingLocation,
-  fixAllMessage,
+  fixAllRequest,
   fixThisMessage,
+  fixView,
+  isResolved,
+  needsFix,
   readFindings,
   severityLabel,
+  severitySummary,
+  sortFindings,
+  statusCounts,
+  statusSentence,
+  verdictHeadline,
+  type Finding,
+  type FindingStatus,
+  type SeverityScale,
 } from "../../shared/core/findings";
 import { readLogs, type LogLevel } from "../../shared/core/logs";
 import { formatAmount, formatMs, formatPercent as formatPerfPercent } from "../../shared/core/perf-units";
@@ -34,9 +45,10 @@ import {
   sizeText,
   visibleRows as visibleJsonRows,
 } from "../../shared/logic/json-logic";
-import { finiteNumber, optionalText, text, type Props } from "../../shared/logic/values";
+import { finiteNumber, optionalText, text, type Props, type Tone } from "../../shared/logic/values";
 import { ErrorLine } from "../node-renderer";
 import { propsKey, toneColor, usePersistedState, useUiRuntime } from "../runtime";
+import { Code, Diff } from "./data";
 import { useItemFeedback } from "./feedback";
 
 export function Logs({ props }: { props: Props }) {
@@ -239,29 +251,47 @@ export function StackTrace({ props }: { props: Props }) {
   );
 }
 
+/** Findings shown before "Show N more": a loaded lint report can hold hundreds. */
+const FINDINGS_SHOWN = 30;
+
+type ItemFeedback = ReturnType<typeof useItemFeedback>;
+
 export function Findings({ props }: { props: Props }) {
-  const { theme, run, openFile } = useUiRuntime();
+  const { theme, run } = useUiRuntime();
   const parsed = useMemo(() => readFindings(props.items), [props.items]);
   const title = optionalText(props.title);
   const feedback = useItemFeedback(`findings:${propsKey(props.items)}`, {
     comments: props.comments === true,
     editable: props.editable === true,
   });
+  const [showAll, setShowAll] = useState(false);
+  const ordered = useMemo(() => (parsed.ok ? sortFindings(parsed.report.findings) : []), [parsed]);
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { report } = parsed;
 
+  const openCount = report.findings.filter(needsFix).length;
+  const fixAll = openCount > 1 ? fixAllRequest(report) : null;
+  const verdict = verdictHeadline(report);
+  const statuses = statusCounts(report.findings)
+    .map((entry) => entry.text)
+    .join(" · ");
+  const summary = [severitySummary(report.findings, report.scale), report.tool ?? ""].filter((part) => part !== "").join(" — ");
+  const subject = report.review?.subject;
+  const heading =
+    title ?? (subject != null ? `${subject} review` : `${report.findings.length} finding${report.findings.length === 1 ? "" : "s"}`);
+  const shown = showAll ? ordered : ordered.slice(0, FINDINGS_SHOWN);
+  const hidden = ordered.length - shown.length;
+
   return (
     <View style={{ gap: 8 }}>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-          {title ?? `${report.findings.length} finding${report.findings.length === 1 ? "" : "s"}`}
-        </Text>
-        {report.findings.length > 1 ? (
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>{heading}</Text>
+          {summary !== "" ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{summary}</Text> : null}
+        </View>
+        {fixAll !== null ? (
           <Pressable
-            onPress={() => {
-              const msg = fixAllMessage(report.findings, report.scale);
-              if (msg) void run([{ kind: "action", type: "send", text: msg }]);
-            }}
+            onPress={() => void run([{ kind: "action", type: "send", text: fixAll }])}
             style={{
               paddingHorizontal: 10,
               paddingVertical: 4,
@@ -270,80 +300,207 @@ export function Findings({ props }: { props: Props }) {
             }}
           >
             <Text style={{ color: theme.colors.accentForeground, fontSize: 11.5, fontWeight: "600" }}>
-              Fix all
+              Fix all {openCount}
             </Text>
           </Pressable>
         ) : null}
       </View>
-      {report.findings.map((item, idx) => {
-        const loc = findingLocation(item);
-        const original = { title: item.title, detail: item.detail ?? "" };
-        const shown = feedback.fields(idx, original);
-        const sevColor =
-          item.severity === "critical" || item.severity === "high"
-            ? theme.colors.statusDanger
-            : item.severity === "medium"
-              ? theme.colors.statusWarning
-              : theme.colors.accent;
-        return (
-          <View
-            key={idx}
+      {verdict !== null ? (
+        <Text style={{ color: toneColor(theme, verdict.tone), fontSize: 12.5, fontWeight: "600" }}>{verdict.text}</Text>
+      ) : null}
+      {statuses !== "" ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{statuses}</Text> : null}
+      {shown.map((item) => {
+        // Feedback is keyed by the finding's place in the report, so sorting doesn't move a comment.
+        const index = report.findings.indexOf(item);
+        return <FindingCard key={index} item={item} index={index} scale={report.scale} feedback={feedback} />;
+      })}
+      {hidden > 0 ? (
+        <Pressable onPress={() => setShowAll(true)} style={{ paddingVertical: 4 }}>
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+            Show {hidden} more finding{hidden === 1 ? "" : "s"}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+const STATUS_TONES: Readonly<Record<FindingStatus, Tone>> = {
+  open: "neutral",
+  deferred: "info",
+  fixed: "warn",
+  confirmed: "good",
+  rejected: "neutral",
+  wontfix: "neutral",
+};
+
+function FindingCard({
+  item,
+  index,
+  scale,
+  feedback,
+}: {
+  item: Finding;
+  index: number;
+  scale: SeverityScale;
+  feedback: ItemFeedback;
+}) {
+  const { theme, run, openFile } = useUiRuntime();
+  const loc = findingLocation(item);
+  const original = { title: item.title, detail: item.detail ?? "" };
+  const shown = feedback.fields(index, original);
+  const canOpen = item.file !== null && openFile !== null;
+  const ruleUrl = item.url !== null && /^https?:\/\//i.test(item.url) ? item.url : null;
+  const sevColor =
+    item.severity === "critical" || item.severity === "high"
+      ? theme.colors.statusDanger
+      : item.severity === "medium"
+        ? theme.colors.statusWarning
+        : theme.colors.accent;
+  const ruleText = item.rule !== null ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{item.rule}</Text> : null;
+
+  return (
+    <View
+      style={{
+        borderRadius: 8,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
+        padding: 10,
+        gap: 6,
+        opacity: isResolved(item) ? 0.6 : 1,
+      }}
+    >
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>{shown.title}</Text>
+        <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
+          {severityLabel(item.severity, scale)}
+        </Text>
+      </View>
+      {loc || ruleText ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2 }}>
+          {loc ? (
+            canOpen ? (
+              <Pressable onPress={() => void openFile(item.file!, item.line ?? undefined)}>
+                <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 11.5 }}>{loc}</Text>
+              </Pressable>
+            ) : (
+              <Text selectable style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 11.5 }}>
+                {loc}
+              </Text>
+            )
+          ) : null}
+          {ruleText !== null && ruleUrl !== null ? <ExternalLink href={ruleUrl}>{ruleText}</ExternalLink> : ruleText}
+        </View>
+      ) : null}
+      {item.status !== null ? (
+        <Text style={{ color: toneColor(theme, STATUS_TONES[item.status]), fontSize: 11.5, fontWeight: "600" }}>
+          {statusSentence(item)}
+        </Text>
+      ) : null}
+      {shown.detail ? (
+        item.detailIsText ? (
+          <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontFamily: "monospace" }}>
+            {shown.detail}
+          </Text>
+        ) : (
+          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+            <InlineMarkdown text={shown.detail} theme={theme} />
+          </Text>
+        )
+      ) : null}
+      {item.evidence !== null ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+          <Text style={{ fontWeight: "600", color: theme.colors.foreground }}>Evidence: </Text>
+          <InlineMarkdown text={item.evidence} theme={theme} />
+        </Text>
+      ) : null}
+      {item.note !== null ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontStyle: "italic" }}>
+          <InlineMarkdown text={item.note} theme={theme} />
+        </Text>
+      ) : null}
+      <FindingFix item={item} />
+      {feedback.controls(
+        index,
+        `finding "${item.title}"`,
+        original,
+        needsFix(item) ? (
+          <Pressable
+            onPress={() => void run([{ kind: "action", type: "send", text: fixThisMessage(item) }])}
             style={{
-              borderRadius: 8,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.surface2,
-              padding: 10,
-              gap: 6,
+              alignSelf: "flex-start",
+              paddingHorizontal: 8,
+              paddingVertical: 4,
+              borderRadius: 6,
+              backgroundColor: theme.colors.surface1,
             }}
           >
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>
-                {shown.title}
-              </Text>
-              <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
-                {severityLabel(item.severity, report.scale)}
-              </Text>
-            </View>
-            {loc ? (
-              <Pressable
-                onPress={() => {
-                  if (item.file && openFile) void openFile(item.file, item.line ?? undefined);
-                }}
-              >
-                <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 11.5 }}>
-                  {loc}
-                </Text>
-              </Pressable>
-            ) : null}
-            {shown.detail ? (
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}><InlineMarkdown text={shown.detail} theme={theme} /></Text>
-            ) : null}
-            {feedback.controls(
-              idx,
-              `finding "${item.title}"`,
-              original,
-              <Pressable
-                onPress={() => {
-                  const msg = fixThisMessage(item);
-                  void run([{ kind: "action", type: "send", text: msg }]);
-                }}
-                style={{
-                  alignSelf: "flex-start",
-                  paddingHorizontal: 8,
-                  paddingVertical: 4,
-                  borderRadius: 6,
-                  backgroundColor: theme.colors.surface1,
-                }}
-              >
-                <Text style={{ color: theme.colors.foreground, fontSize: 11.5, fontWeight: "500" }}>
-                  Fix this
-                </Text>
-              </Pressable>,
-            )}
-          </View>
-        );
-      })}
+            <Text style={{ color: theme.colors.foreground, fontSize: 11.5, fontWeight: "500" }}>Fix this</Text>
+          </Pressable>
+        ) : undefined,
+      )}
+    </View>
+  );
+}
+
+/** A reviewer's proposal shows as text; code, patches and tool edits fold away behind "Show fix". */
+function FindingFix({ item }: { item: Finding }) {
+  const { theme, readText } = useUiRuntime();
+  const [open, setOpen] = useState(false);
+  const [source, setSource] = useState<string | null>(null);
+  const fix = item.fix;
+  const file = item.file;
+
+  // Tool edits carry offsets, not text: read the file to show them as a patch.
+  useEffect(() => {
+    if (!open || fix?.kind !== "edits" || file === null || readText === null) return;
+    let live = true;
+    void readText(file).then((loaded) => {
+      if (live && loaded.ok) setSource(loaded.text);
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, fix, file, readText]);
+
+  if (fix === null) {
+    return item.fixNote !== null ? (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        <Text style={{ fontWeight: "600", color: theme.colors.foreground }}>Fix: </Text>
+        {item.fixNote}
+      </Text>
+    ) : null;
+  }
+  if (fix.kind === "proposal") {
+    return (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        <Text style={{ fontWeight: "600", color: theme.colors.foreground }}>Fix: </Text>
+        <InlineMarkdown text={fix.text} theme={theme} />
+      </Text>
+    );
+  }
+  const view = fixView(fix, source, file);
+  return (
+    <View style={{ gap: 6 }}>
+      <Pressable onPress={() => setOpen((value) => !value)} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Icon name={open ? "ChevronDown" : "ChevronRight"} size={12} color={theme.colors.foregroundMuted} />
+        <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "500" }}>
+          {open ? "Hide fix" : "Show fix"}
+        </Text>
+        {item.fixNote !== null ? (
+          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 12, flexShrink: 1 }}>
+            — {item.fixNote}
+          </Text>
+        ) : null}
+      </Pressable>
+      {open ? (
+        view.kind === "patch" ? (
+          <Diff props={{ patch: view.patch }} />
+        ) : (
+          <Code props={{ code: view.kind === "code" ? view.code : view.text }} />
+        )
+      ) : null}
     </View>
   );
 }
