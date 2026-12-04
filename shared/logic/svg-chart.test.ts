@@ -1,6 +1,18 @@
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { describe, expect, it } from "vitest";
-import { escapeXml, lineChartBody, luminance, SERIES_LIGHT, shownLabels, squareSvg } from "./svg-chart";
+import {
+  escapeXml,
+  labelAnchor,
+  labelExtent,
+  lineChartBody,
+  lineChartLayout,
+  luminance,
+  nearestIndex,
+  rectSvg,
+  SERIES_LIGHT,
+  shownLabels,
+  squareSvg,
+} from "./svg-chart";
 
 const inks = { text: "#191919", muted: "#666666", grid: "#e7e7e7", axis: "#c2c2c2", surface: "#ffffff" };
 
@@ -49,17 +61,60 @@ describe("lineChartBody", () => {
 });
 
 describe("shownLabels", () => {
+  const spread = (count: number, left: number, right: number) =>
+    Array.from({ length: count }, (_, i) => left + ((right - left) * i) / Math.max(1, count - 1));
+  const noOverlap = (labels: string[], xs: number[], shown: number[]) => {
+    for (let k = 1; k < shown.length; k++) {
+      const [a, b] = [shown[k - 1]!, shown[k]!];
+      const prev = labelExtent(labels[a]!, xs[a]!, labelAnchor(a, labels.length));
+      const next = labelExtent(labels[b]!, xs[b]!, labelAnchor(b, labels.length));
+      expect(prev[1] + 10).toBeLessThanOrEqual(next[0]);
+    }
+  };
+
   it("shows every label when they fit", () => {
-    expect(shownLabels(["Jan", "Feb", "Mar", "Apr"], 300)).toEqual([0, 1, 2, 3]);
+    const labels = ["Jan", "Feb", "Mar", "Apr"];
+    expect(shownLabels(labels, spread(4, 40, 340))).toEqual([0, 1, 2, 3]);
   });
 
-  it("thins crowded labels, keeps the last and drops its too-close neighbour", () => {
-    const labels = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
-    const shown = shownLabels(labels, 300);
+  it("keeps the phone's nine ISO dates apart, measuring the edge labels as aligned", () => {
+    // The spike's second chart at an iPhone's card width: the first label is left-aligned and the
+    // last right-aligned, which is what made 2026-11-01 run into 2026-11-09.
+    const labels = ["01", "05", "09", "13", "17", "21", "25", "29"].map((d) => `2026-11-${d}`).concat("2026-12-03");
+    const xs = spread(labels.length, 30, 333);
+    const shown = shownLabels(labels, xs);
     expect(shown[0]).toBe(0);
-    expect(shown[shown.length - 1]).toBe(30);
-    const spacing = 300 / 30;
-    for (let i = 1; i < shown.length; i++) expect((shown[i]! - shown[i - 1]!) * spacing).toBeGreaterThanOrEqual(10 * 6.2);
+    expect(shown[shown.length - 1]).toBe(8);
+    noOverlap(labels, xs, shown);
+  });
+
+  it("thins a month of days evenly and never overlaps", () => {
+    const labels = Array.from({ length: 31 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`);
+    for (const width of [300, 600, 1200]) {
+      const xs = spread(31, 30, width);
+      const shown = shownLabels(labels, xs);
+      expect(shown[shown.length - 1]).toBe(30);
+      noOverlap(labels, xs, shown);
+    }
+  });
+});
+
+describe("lineChartLayout and nearestIndex", () => {
+  it("puts a zero line in range and finds the nearest label to a pointer", () => {
+    const layout = lineChartLayout({
+      labels: ["a", "b", "c"],
+      series: [{ name: "A", values: [-4, null, 12], color: "#000" }],
+      width: 300,
+      height: 200,
+    });
+    expect(layout.zeroY).not.toBeNull();
+    expect(layout.ys[0]![1]).toBeNull();
+    expect(nearestIndex(layout, layout.xs[2]! - 3)).toBe(2);
+    expect(nearestIndex(layout, -100)).toBe(0);
+  });
+
+  it("is a web SVG at the true size", () => {
+    expect(rectSvg("", 640, 200)).toContain('viewBox="0 0 640 200"');
   });
 });
 
