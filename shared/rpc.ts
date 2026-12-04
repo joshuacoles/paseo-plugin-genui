@@ -252,3 +252,13 @@ export const genuiTextDataSchema = z.object({
 });
 
 export type GenUiTextData = z.infer<typeof genuiTextDataSchema>;
+
+/** Where a file reference leads, for opening it in Paseo's file viewer. */
+export const resolveFileRpc = defineRpc({
+  name: "genui.resolve_file",
+  input: z.object({ agentId: agentIdSchema, path: z.string().min(1).max(4096) }),
+  output: z.custom<
+    | { ok: true; path: string; absolute: string; workspaceId: string | null; kind: "file" | "directory" | "missing" }
+    | { ok: false; error: string }
+  >(),
+});

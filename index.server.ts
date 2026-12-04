@@ -14,6 +14,7 @@ import {
   loadDataRpc,
   loadImageRpc,
   projectChangesRpc,
+  resolveFileRpc,
   projectCommitsRpc,
   projectEnvironmentRpc,
   projectEnvironmentsRpc,
@@ -37,6 +38,7 @@ import {
   listGallery,
   loadAgentAudio,
   loadAgentFile,
+  resolveFileTarget,
   loadAgentImage,
   loadGalleryAudio,
   loadGalleryFile,
@@ -196,6 +198,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(webGeocodeRpc, ({ name, near }) => web.geocode(name, near));
   server.handle(webTileRpc, ({ z, x, y }) => web.tile(z, x, y));
 
+  server.handle(resolveFileRpc, ({ agentId, path }, { paseo }) => resolveFileTarget(paseo, agentId, path));
   server.handle(projectChangesRpc, ({ agentId, target, paths }, { paseo }) =>
     readProjectChanges(paseo, agentId, target, paths),
   );

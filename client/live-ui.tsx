@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl, usePaseo, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { openExternalUrl, usePaseo, useRpc, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, copyText, useRevealedText, useToast } from "@getpaseo/plugin/client/react-native";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,13 +14,13 @@ import {
   type Program,
 } from "../shared/core";
 import type { Action, Diagnostic, Value } from "../shared/core/types";
-import type { GenUiBlockData, GenUiTextData } from "../shared/rpc";
+import { resolveFileRpc, type GenUiBlockData, type GenUiTextData } from "../shared/rpc";
 import { useAudioLoader, useImageLoader, useLoadedData, useTextLoader, type FileScope } from "./loaders";
 import { composeReply } from "../shared/logic/reply";
 import { RenderNodes } from "./render";
 import { clearQueue, queueOf, setQueued as setQueuedFor, useReplyQueue } from "./reply-queue";
 import { UiRuntimeContext, type UiRuntime } from "./runtime";
-import { canRenderWebIframe, mountSandboxedAppIframe, openWorkspaceFile, readStorage, writeStorage } from "./web";
+import { canRenderWebIframe, mountSandboxedAppIframe, readStorage, writeStorage } from "./web";
 
 function readStoredValues(storageKey: string): Record<string, Value> {
   const raw = readStorage(storageKey);
@@ -498,6 +498,15 @@ export function SpecBlockView({
   );
 }
 
+/**
+ * Opens one of Paseo's panels in a workspace (Paseo 0.19's workspaceLayout): true when it did,
+ * else why not.
+ */
+export type PaseoFileOpener = (
+  workspaceId: string,
+  target: { panelId: string; params?: Readonly<Record<string, string | number>> },
+) => true | string;
+
 export function TimelineBlockItem({
   agentId,
   item,
@@ -505,10 +514,14 @@ export function TimelineBlockItem({
   theme,
   layout,
   playAudio,
+  openInPaseo,
 }: PluginTimelineItemProps<GenUiBlockData> & {
   playAudio: UiRuntime["playAudio"];
+  openInPaseo: PaseoFileOpener | null;
 }) {
   const paseo = usePaseo();
+  const toast = useToast();
+  const resolveFile = useRpc(resolveFileRpc);
   const { language, code, complete, fenceIndex, messageId } = item.data;
   const stateKey = `paseo.genui:${agentId}:${messageId ?? timestamp.getTime()}:${fenceIndex}`;
 
@@ -517,6 +530,40 @@ export function TimelineBlockItem({
       await paseo.agents.ref(agentId).send(text);
     },
     [paseo, agentId],
+  );
+
+  // A file reference opens in Paseo's own file viewer, as chat links do: the path resolved on the
+  // daemon (relative to the workspace, thread storage, ~), the line kept. Apps before Paseo 0.19
+  // have no way for a plugin to open it, so they say so rather than doing something else.
+  const openFile = useCallback(
+    async (path: string, line?: number) => {
+      const target = await resolveFile({ agentId, path }).catch((cause: unknown) => ({
+        ok: false as const,
+        error: cause instanceof Error ? cause.message : String(cause),
+      }));
+      if (!target.ok) {
+        toast.show(`Can't open ${path}: ${target.error}`, { variant: "error" });
+        return true;
+      }
+      if (target.kind === "missing") {
+        toast.show(`${path} doesn't exist`, { variant: "error" });
+        return true;
+      }
+      if (openInPaseo === null || target.workspaceId === null) {
+        toast.show("Opening files from a card needs Paseo 0.19 or later", { variant: "warning" });
+        return false;
+      }
+      const opened =
+        target.kind === "directory"
+          ? openInPaseo(target.workspaceId, { panelId: "paseo/files", params: { reveal: target.path } })
+          : openInPaseo(target.workspaceId, {
+              panelId: "paseo/file",
+              params: { path: target.path, ...(line !== undefined && line >= 1 ? { lineStart: Math.round(line) } : {}) },
+            });
+      if (opened !== true) toast.show(`Couldn't open ${path}: ${opened}`, { variant: "error" });
+      return true;
+    },
+    [agentId, openInPaseo, resolveFile, toast],
   );
 
   if (language === "app") {
@@ -530,7 +577,7 @@ export function TimelineBlockItem({
       stateKey={stateKey}
       scope={{ agentId }}
       send={send}
-      openFile={layout.platform === "web" ? openWorkspaceFile : null}
+      openFile={openFile}
       playAudio={playAudio}
       theme={theme}
       compact={layout.compact}

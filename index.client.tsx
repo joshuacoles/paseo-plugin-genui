@@ -16,7 +16,7 @@ import {
   GallerySidebarItem,
   GalleryWorkspacePanel,
 } from "./client/gallery";
-import { TimelineBlockItem, TimelineTextItem } from "./client/live-ui";
+import { TimelineBlockItem, TimelineTextItem, type PaseoFileOpener } from "./client/live-ui";
 import { registerQueuePills } from "./client/queue-pill";
 import { GenUiSettingsScreen } from "./client/settings";
 
@@ -33,6 +33,27 @@ export default function contribute(client: PluginClientContext) {
 
   const removeQueuePills = registerQueuePills(client);
 
+  // Paseo 0.19 lets a plugin open its own panels, the file viewer among them. Older apps lack
+  // workspaceLayout, so file references there report that rather than open.
+  const workspaceLayout = (
+    client as unknown as {
+      workspaceLayout?: (workspaceId: string) => {
+        open(target: { panelId: string; params?: Readonly<Record<string, string | number>> }): unknown;
+      };
+    }
+  ).workspaceLayout;
+  const openInPaseo: PaseoFileOpener | null =
+    typeof workspaceLayout === "function"
+      ? (workspaceId, target) => {
+          try {
+            workspaceLayout.call(client, workspaceId).open(target);
+            return true;
+          } catch (cause) {
+            return cause instanceof Error ? cause.message : String(cause);
+          }
+        }
+      : null;
+
   client.addTimelineTransformer({
     id: "genui-assistant",
     query: { itemType: "assistant_message" },
@@ -45,7 +66,7 @@ export default function contribute(client: PluginClientContext) {
     kind: GENUI_BLOCK_KIND,
     version: 1,
     schema: genuiBlockDataSchema,
-    Component: (props) => <TimelineBlockItem {...props} playAudio={playAudio} />,
+    Component: (props) => <TimelineBlockItem {...props} playAudio={playAudio} openInPaseo={openInPaseo} />,
   });
 
   client.addTimelineRenderer({

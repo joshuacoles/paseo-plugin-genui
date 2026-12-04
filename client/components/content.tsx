@@ -336,20 +336,36 @@ export function Image({ props }: { props: Props }) {
   return <LoadedImageView src={src} alt={alt} height={220} />;
 }
 
+/** A file's icon by its kind: an image, data, code, a document, or a folder (a trailing slash). */
+function fileIcon(path: string): string {
+  if (path.endsWith("/")) return "Folder";
+  const extension = /\.([^./\\]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico"].includes(extension)) return "Image";
+  if (["json", "jsonl", "yaml", "yml", "toml", "csv", "tsv", "xml"].includes(extension)) return "FileJson";
+  if (["md", "markdown", "mdx", "txt", "rst", "pdf", "html"].includes(extension)) return "FileText";
+  return "FileCode";
+}
+
+/**
+ * A file reference. A tap opens it in Paseo's own file viewer at its line (see TimelineBlockItem's
+ * openFile), on the web and on phones alike. It is a button, not a link: a raw href the browser
+ * followed blanked the app.
+ */
 export function File({ props }: { props: Props }) {
   const { theme, openFile } = useUiRuntime();
   const filePath = text(props.path);
   const line = finiteNumber(props.line);
   const label = line !== null ? `${filePath}:${Math.round(line)}` : filePath;
 
-  const onWeb = Platform.OS === "web";
-  const chip = (
+  return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={`Open ${label}`}
+      disabled={openFile === null}
       onPress={() => {
-        if (!onWeb && openFile) void openFile(filePath, line ?? undefined);
+        if (openFile) void openFile(filePath, line ?? undefined);
       }}
-      style={{
+      style={({ pressed }) => ({
         alignSelf: "flex-start",
         flexDirection: "row",
         alignItems: "center",
@@ -360,30 +376,14 @@ export function File({ props }: { props: Props }) {
         backgroundColor: theme.colors.surface2,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: theme.colors.border,
-      }}
+        opacity: pressed ? 0.7 : 1,
+      })}
     >
-      <PaseoIcon name="FileText" size={13} color={theme.colors.accent} />
-      <RNText selectable style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
+      <PaseoIcon name={fileIcon(filePath)} size={13} color={theme.colors.accent} />
+      <RNText style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12, flexShrink: 1 }}>
         {label}
       </RNText>
     </Pressable>
-  );
-  if (!onWeb) return chip;
-
-  // Paseo renders chat file links as `<a style="display: contents">`. Plugins such as
-  // wiki-viewer catch clicks on those and replay the click when they decline, so the
-  // anchor's own handler is the fallback that opens a Paseo file tab.
-  return React.createElement(
-    "a",
-    {
-      href: label,
-      style: { display: "contents" },
-      onClick: (event: { preventDefault(): void }) => {
-        event.preventDefault();
-        if (openFile) void openFile(filePath, line ?? undefined);
-      },
-    },
-    chip,
   );
 }
 

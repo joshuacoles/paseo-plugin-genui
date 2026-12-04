@@ -1,5 +1,5 @@
 import { constants, existsSync, readFileSync, readdirSync } from "node:fs";
-import { mkdir, open, readdir, readFile, realpath } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -474,4 +474,61 @@ export async function examplesReport(components: readonly string[]): Promise<{ o
     );
   }
   return { ok, text: sections.join("\n\n") };
+}
+
+/** Where a file reference leads, as Paseo's own file viewer (`paseo/file`) takes it. */
+export type FileTarget =
+  | {
+      readonly ok: true;
+      /** Workspace-relative inside the workspace; absolute outside it, as Paseo's chat links pass them. */
+      readonly path: string;
+      readonly absolute: string;
+      readonly workspaceId: string | null;
+      readonly kind: "file" | "directory" | "missing";
+    }
+  | { readonly ok: false; readonly error: string };
+
+/**
+ * Resolves a path a UI names for opening: `$BB_THREAD_STORAGE/…` in this thread's storage, `~/…`
+ * in the home folder, a relative path in the agent's workspace. Reports whether it exists, so the
+ * client can say so instead of opening an empty viewer.
+ */
+export async function resolveFileTarget(paseo: PaseoApi, agentId: string, requested: string): Promise<FileTarget> {
+  const written = requested.trim();
+  if (written === "") return { ok: false, error: "no path" };
+  const cwd = await resolveAgentCwd(paseo, agentId);
+  let workspaceId: string | null = null;
+  let root = cwd;
+  try {
+    const agent = paseo.agents.ref(agentId).current() as { workspaceId?: string } | null;
+    workspaceId = agent?.workspaceId ?? null;
+    if (workspaceId !== null) {
+      const workspaces = await paseo.workspaces.list();
+      const own = workspaces.entries.find((w) => w.id === workspaceId);
+      if (own?.workspaceDirectory) root = own.workspaceDirectory;
+    }
+  } catch {
+    // Without the workspace the agent's folder anchors relative paths.
+  }
+
+  let absolute: string;
+  if (written.startsWith(BB_STORAGE_PREFIX) || written.startsWith(PASEO_STORAGE_PREFIX)) {
+    const rel = written.slice((written.startsWith(BB_STORAGE_PREFIX) ? BB_STORAGE_PREFIX : PASEO_STORAGE_PREFIX).length);
+    absolute = path.resolve(agentStorageDir(agentId), rel);
+  } else if (path.isAbsolute(expandHome(written))) {
+    absolute = path.resolve(expandHome(written));
+  } else if (root !== null) {
+    absolute = path.resolve(root, written);
+  } else {
+    return { ok: false, error: "this agent's workspace can't be found, so a relative path leads nowhere" };
+  }
+
+  let kind: "file" | "directory" | "missing" = "missing";
+  try {
+    kind = (await stat(absolute)).isDirectory() ? "directory" : "file";
+  } catch {
+    kind = "missing";
+  }
+  const inside = root !== null && contains(root, absolute);
+  return { ok: true, path: inside ? path.relative(root!, absolute) : absolute, absolute, workspaceId, kind };
 }
