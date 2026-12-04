@@ -291,9 +291,7 @@ export function Findings({ props }: { props: Props }) {
   const openCount = report.findings.filter(needsFix).length;
   const fixAll = openCount > 1 ? fixAllRequest(report) : null;
   const verdict = verdictHeadline(report);
-  const statuses = statusCounts(report.findings)
-    .map((entry) => entry.text)
-    .join(" · ");
+  const statuses = statusCounts(report.findings);
   const summary = [severitySummary(report.findings, report.scale), report.tool ?? ""].filter((part) => part !== "").join(" — ");
   const subject = report.review?.subject;
   const heading =
@@ -327,7 +325,19 @@ export function Findings({ props }: { props: Props }) {
       {verdict !== null ? (
         <Text style={{ color: toneColor(theme, verdict.tone), fontSize: 12.5, fontWeight: "600" }}>{verdict.text}</Text>
       ) : null}
-      {statuses !== "" ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{statuses}</Text> : null}
+      {statuses.length > 0 ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          {openCount === 0 ? (
+            <Text style={{ color: theme.colors.statusSuccess, fontSize: 12, fontWeight: "700" }}>All addressed</Text>
+          ) : null}
+          {statuses.map((entry) => (
+            <View key={entry.status} style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <Icon name={STATUS_BADGES[entry.status].icon} size={11} color={toneColor(theme, STATUS_TONES[entry.status])} />
+              <Text style={{ color: toneColor(theme, STATUS_TONES[entry.status]), fontSize: 11.5, fontWeight: "600" }}>{entry.text}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       {chosen.length > 0 ? (
         <View
           style={{
@@ -394,11 +404,44 @@ export function Findings({ props }: { props: Props }) {
 const STATUS_TONES: Readonly<Record<FindingStatus, Tone>> = {
   open: "neutral",
   deferred: "info",
-  fixed: "warn",
+  fixed: "good",
   confirmed: "good",
   rejected: "neutral",
   wontfix: "neutral",
 };
+
+/** How a status reads on its card: settled ones lead with it instead of the severity. */
+const STATUS_BADGES: Readonly<Record<FindingStatus, { label: string; icon: string }>> = {
+  open: { label: "Open", icon: "Circle" },
+  deferred: { label: "Deferred", icon: "Forward" },
+  fixed: { label: "Fixed", icon: "CircleCheck" },
+  confirmed: { label: "Confirmed", icon: "CheckCheck" },
+  rejected: { label: "Rejected", icon: "Ban" },
+  wontfix: { label: "Won't fix", icon: "CircleMinus" },
+};
+
+function StatusBadge({ status }: { status: FindingStatus }) {
+  const { theme } = useUiRuntime();
+  const color = toneColor(theme, STATUS_TONES[status]);
+  const badge = STATUS_BADGES[status];
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: color,
+      }}
+    >
+      <Icon name={badge.icon} size={11} color={color} />
+      <Text style={{ color, fontSize: 11, fontWeight: "700" }}>{badge.label}</Text>
+    </View>
+  );
+}
 
 function FindingCard({
   item,
@@ -421,6 +464,7 @@ function FindingCard({
   const original = { title: item.title, detail: item.detail ?? "" };
   const shown = feedback.fields(index, original);
   const canOpen = item.file !== null && openFile !== null;
+  const settled = !needsFix(item);
   const ruleUrl = item.url !== null && /^https?:\/\//i.test(item.url) ? item.url : null;
   const sevColor =
     item.severity === "critical" || item.severity === "high"
@@ -439,7 +483,10 @@ function FindingCard({
         backgroundColor: theme.colors.surface2,
         padding: 10,
         gap: 6,
-        opacity: isResolved(item) && !selected ? 0.6 : 1,
+        // Settled findings carry their status down the left edge; open ones stay plain.
+        borderLeftWidth: settled ? 3 : StyleSheet.hairlineWidth,
+        borderLeftColor: settled ? toneColor(theme, STATUS_TONES[item.status ?? "open"]) : selected ? theme.colors.accent : theme.colors.border,
+        opacity: isResolved(item) && !selected ? 0.75 : 1,
       }}
     >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -471,11 +518,30 @@ function FindingCard({
               {item.id}
             </Text>
           ) : null}
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>{shown.title}</Text>
+          <Text
+            style={{
+              color: settled ? theme.colors.foregroundMuted : theme.colors.foreground,
+              fontSize: 13,
+              fontWeight: "600",
+              flex: 1,
+            }}
+          >
+            {shown.title}
+          </Text>
         </Pressable>
-        <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
-          {severityLabel(item.severity, scale)}
-        </Text>
+        {item.status !== null && item.status !== "open" ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {/* The severity it had, quietly: what matters now is that it's settled. */}
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10.5, fontWeight: "600", textTransform: "uppercase" }}>
+              {severityLabel(item.severity, scale)}
+            </Text>
+            <StatusBadge status={item.status} />
+          </View>
+        ) : (
+          <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
+            {severityLabel(item.severity, scale)}
+          </Text>
+        )}
       </View>
       {loc || ruleText ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 2 }}>
@@ -493,7 +559,7 @@ function FindingCard({
           {ruleText !== null && ruleUrl !== null ? <ExternalLink href={ruleUrl}>{ruleText}</ExternalLink> : ruleText}
         </View>
       ) : null}
-      {item.status !== null ? (
+      {item.status !== null && statusSentence(item) !== STATUS_BADGES[item.status].label ? (
         <Text style={{ color: toneColor(theme, STATUS_TONES[item.status]), fontSize: 11.5, fontWeight: "600" }}>
           {statusSentence(item)}
         </Text>

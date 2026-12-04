@@ -486,17 +486,23 @@ export const COMPONENTS = {
       { name: "paths", kind: "list", optional: true },
     ],
     summary:
-      'files changed in this thread\'s checkout with +/- and diffs; target: omit for the branch\'s work incl. uncommitted, "uncommitted", or a commit sha; paths filters',
+      'files changed in this thread\'s checkout with +/- and diffs; target: omit for the branch\'s work incl. uncommitted, "uncommitted" (in jj: the working-copy change @), a commit sha, or a git rev/range or jj revset ("main..HEAD", "trunk()..@-", a change id); paths filters',
   },
   Commits: {
     group: "Project",
-    params: [{ name: "limit", kind: "number", optional: true }],
-    summary: "this branch's commits since the default branch, each opening its changes",
+    params: [
+      { name: "limit", kind: "number", optional: true },
+      { name: "revs", kind: "string", optional: true },
+      { name: "graph", kind: "boolean", optional: true },
+    ],
+    summary:
+      "this branch's commits since the default branch (jj: trunk()..@), each opening its changes; revs: a git range or jj revset instead; graph: true draws the graph. jj shows change ids beside commit ids",
   },
   PullRequest: {
     group: "Project",
-    params: [],
-    summary: "this branch's pull request: state, checks, review",
+    params: [{ name: "pr", kind: "any", optional: true }],
+    summary:
+      "a pull request: state, checks, review. pr: its number or branch; omit for this checkout's (a detached HEAD or jj workspace finds it by the branches or bookmarks here)",
   },
   Threads: {
     group: "Project",

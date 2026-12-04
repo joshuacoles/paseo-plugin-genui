@@ -27,22 +27,57 @@ export const MAX_COMMITS = 500;
 export type ChangesTarget =
   /** The branch's work against the default branch, committed and uncommitted. */
   | { readonly kind: "branch" }
+  /** git: what isn't committed. jj, which commits as you go: the working-copy change `@`. */
   | { readonly kind: "uncommitted" }
-  | { readonly kind: "commit"; readonly sha: string };
+  | { readonly kind: "commit"; readonly sha: string }
+  /** A revision or range as the repository's tool reads it: a git rev (`main..HEAD`) or a jj revset (`trunk()..@`, a change id). */
+  | { readonly kind: "rev"; readonly rev: string };
+
+/** The longest revision, range or revset a spec may name. */
+export const MAX_REV_LENGTH = 200;
+
+/** A revision as written: trimmed, not an option (no leading `-`), one line, at most MAX_REV_LENGTH. */
+export function parseRev(value: unknown, what: string): Parsed<string | null> {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (typeof value !== "string") return { ok: false, error: `${what} must be a string` };
+  const rev = value.trim();
+  if (rev === "") return { ok: true, value: null };
+  if (rev.length > MAX_REV_LENGTH) return { ok: false, error: `${what} is longer than ${MAX_REV_LENGTH} characters` };
+  // Control characters and a leading dash (read as an option) are never part of a revision.
+  if (rev.startsWith("-") || /[\u0000-\u001f\u007f]/.test(rev)) return { ok: false, error: `${what} ${JSON.stringify(value)} isn't a revision` };
+  return { ok: true, value: rev };
+}
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
 
-/** `target` as written: omitted, `"uncommitted"`, or a commit sha (7–40 hex digits). */
+/** `target` as written: omitted, `"uncommitted"`, a commit sha (7–40 hex digits), or any other revision, range or revset. */
 export function parseChangesTarget(value: unknown): Parsed<ChangesTarget> {
-  if (value === undefined || value === null) return { ok: true, value: { kind: "branch" } };
-  const written = typeof value === "string" ? value.trim().toLowerCase() : null;
-  if (written === "") return { ok: true, value: { kind: "branch" } };
-  if (written === "uncommitted") return { ok: true, value: { kind: "uncommitted" } };
-  if (written !== null && COMMIT_SHA.test(written)) return { ok: true, value: { kind: "commit", sha: written } };
-  return {
-    ok: false,
-    error: `Changes target must be omitted, "uncommitted" or a commit sha, not ${JSON.stringify(value)}`,
-  };
+  const rev = parseRev(value, "Changes target");
+  if (!rev.ok) return rev;
+  if (rev.value === null) return { ok: true, value: { kind: "branch" } };
+  const lower = rev.value.toLowerCase();
+  if (lower === "uncommitted") return { ok: true, value: { kind: "uncommitted" } };
+  if (COMMIT_SHA.test(lower)) return { ok: true, value: { kind: "commit", sha: lower } };
+  return { ok: true, value: { kind: "rev", rev: rev.value } };
+}
+
+/** What PullRequest names: a pull request number, or a branch or bookmark whose pull request to find; null for this checkout's. */
+export type PullRequestRef = number | string | null;
+
+export function parsePullRequestRef(value: unknown): Parsed<PullRequestRef> {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value >= 1 ? { ok: true, value } : { ok: false, error: "PullRequest number must be a whole number from 1" };
+  }
+  if (typeof value !== "string") return { ok: false, error: "PullRequest takes a number or a branch name" };
+  const written = value.trim().replace(/^#/, "");
+  if (written === "") return { ok: true, value: null };
+  if (/^\d+$/.test(written)) return { ok: true, value: Number(written) };
+  // Branch names: no spaces, no leading dash (an option), at most 200 characters.
+  if (written.length > 200 || written.startsWith("-") || !/^[\w./@:+-]+$/.test(written)) {
+    return { ok: false, error: `PullRequest ${JSON.stringify(value)} isn't a pull request number or a branch name` };
+  }
+  return { ok: true, value: written };
 }
 
 /**
@@ -92,8 +127,8 @@ export function parseThreadIds(value: unknown): Parsed<readonly string[] | null>
 /** One read of BB state a rendered reply needs, as the markdown fallback collects them. */
 export type ProjectRequest =
   | { readonly kind: "changes"; readonly target: ChangesTarget; readonly paths: readonly string[] | null }
-  | { readonly kind: "commits" }
-  | { readonly kind: "pullRequest" }
+  | { readonly kind: "commits"; readonly revs: string | null; readonly graph: boolean }
+  | { readonly kind: "pullRequest"; readonly ref: PullRequestRef }
   | { readonly kind: "threads"; readonly ids: readonly string[] | null }
   | { readonly kind: "environments" };
 
@@ -134,19 +169,32 @@ export interface FilePatch {
   readonly truncated: boolean;
 }
 
+/** Which tool the checkout is read with: a jj workspace is read with jj even where git also works. */
+export type Vcs = "git" | "jj";
+
 /** What the changes are measured against, for the header. */
 export type ChangesScope =
   /** The branch against `base`, uncommitted work included. `onBase`: the checkout is on `base`, so only uncommitted work differs. */
   | {
       readonly kind: "branch";
       readonly branch: string | null;
-      /** Short sha of a detached HEAD. */
+      /** Short sha of a detached HEAD; in jj, the working-copy change id. */
       readonly head: string | null;
       readonly base: string;
       readonly onBase: boolean;
+      readonly vcs?: Vcs;
     }
   | { readonly kind: "uncommitted"; readonly branch: string | null; readonly unborn: boolean }
-  | { readonly kind: "commit"; readonly sha: string; readonly subject: string | null };
+  | { readonly kind: "commit"; readonly sha: string; readonly subject: string | null }
+  /** jj's working-copy change `@`: what jj has recorded for it so far. */
+  | {
+      readonly kind: "working-copy";
+      readonly changeId: string;
+      readonly commitId: string;
+      readonly description: string | null;
+    }
+  /** A revision, range or revset as written. */
+  | { readonly kind: "rev"; readonly rev: string; readonly vcs: Vcs; readonly description: string | null };
 
 export interface ChangesView {
   readonly ok: true;
@@ -173,8 +221,22 @@ export interface CommitInfo {
   readonly shortSha: string;
   readonly subject: string;
   readonly author: string;
-  /** Epoch ms. */
+  /** Epoch seconds. */
   readonly authoredAt: number;
+  /** jj's change id (short); null in git. */
+  readonly changeId?: string | null;
+  /** Branches or bookmarks pointing at it. */
+  readonly refs?: readonly string[];
+  /** It is the checkout: git's HEAD, jj's `@`. */
+  readonly workingCopy?: boolean;
+  /** jj: nothing changed in it. */
+  readonly empty?: boolean;
+}
+
+/** One line of a commit graph: the graph drawing, and the commit it names (an index into `commits`) or null for a connector line. */
+export interface GraphRow {
+  readonly graph: string;
+  readonly commit: number | null;
 }
 
 export interface CommitsView {
@@ -195,6 +257,11 @@ export interface CommitsView {
   readonly commitsTruncated: boolean;
   readonly takenAt: number;
   readonly stored: boolean;
+  readonly vcs?: Vcs;
+  /** The range or revset listed when the spec named one. */
+  readonly revs?: string | null;
+  /** The graph, line by line, when the spec asked for one. */
+  readonly graph?: readonly GraphRow[] | null;
 }
 
 export type PullRequestState = "open" | "draft" | "merged" | "closed";
@@ -243,6 +310,8 @@ export interface PullRequestInfo {
 export interface PullRequestView {
   readonly ok: true;
   readonly branch: string | null;
+  /** What was looked up: the number or branch the spec named, or the branch or bookmark found for this checkout. */
+  readonly lookup?: string | null;
   /** Null: the branch has no pull request. */
   readonly pullRequest: PullRequestInfo | null;
   readonly fetchedAt: number;
@@ -313,12 +382,17 @@ export function scopeLabel(scope: ChangesScope): string {
   switch (scope.kind) {
     case "branch": {
       const name = scope.branch ?? (scope.head === null ? "HEAD" : `detached ${scope.head}`);
-      return scope.onBase ? `${name}, uncommitted` : `${name} vs ${scope.base}, incl. uncommitted`;
+      const pending = scope.vcs === "jj" ? "working copy" : "uncommitted";
+      return scope.onBase ? `${name}, ${pending}` : `${name} vs ${scope.base}, incl. ${pending}`;
     }
     case "uncommitted":
       return scope.unborn ? "uncommitted, no commits yet" : "uncommitted";
     case "commit":
       return `commit ${scope.sha.slice(0, 7)}`;
+    case "working-copy":
+      return `working copy ${scope.changeId}${scope.description ? ` · ${scope.description}` : " · no description"}`;
+    case "rev":
+      return `${scope.vcs === "jj" ? "revset" : "revision"} ${scope.rev}${scope.description ? ` · ${scope.description}` : ""}`;
   }
 }
 

@@ -27,7 +27,9 @@ import {
   type ProjectFailure,
   type ProjectRequest,
   type ProjectResult,
+  type CommitInfo,
   type PullRequestInfo,
+  type PullRequestRef,
   type PullRequestResult,
   type ThreadDisplayStatus,
   type ThreadInfo,
@@ -35,6 +37,7 @@ import {
 } from "../shared/core/project";
 import { lastMessage } from "../shared/core/thread-activity";
 import { resolveAgentCwd } from "./data-source";
+import { jjBranchBookmarks, jjGithubRepo, jjWorkspaceRoot, parseLog, readJjChanges, readJjCommits } from "./jj";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
@@ -468,6 +471,7 @@ export async function readProjectChanges(
 
   const cwd = await resolveAgentCwd(paseo, agentId);
   if (!cwd) return failure("no-environment", "Couldn't find this agent's workspace, so there is nothing to read");
+  if ((await jjWorkspaceRoot(cwd)) !== null) return readJjChanges(cwd, target, filter);
 
   const gitInfo = await detectGitBranches(cwd);
   if (!gitInfo.ok) return gitInfo;
@@ -476,7 +480,16 @@ export async function readProjectChanges(
   let numstatArgs: string[];
   let scope: ChangesScope;
 
-  if (target.kind === "commit") {
+  if (target.kind === "rev") {
+    // A range diffs its ends (`main..HEAD`, `a...b`); a single revision shows what it changed.
+    const range = target.rev.includes("..");
+    const subj = range ? null : await runGit(cwd, ["show", "-s", "--format=%h %s", target.rev]);
+    scope = { kind: "rev", rev: target.rev, vcs: "git", description: subj?.ok ? subj.stdout.trim() || null : null };
+    diffArgs = range ? ["diff", target.rev, "--unified=3"] : ["show", "--format=", "--unified=3", target.rev];
+    numstatArgs = range
+      ? ["diff", target.rev, "--numstat", "--find-renames"]
+      : ["show", "--format=", "--numstat", "--find-renames", target.rev];
+  } else if (target.kind === "commit") {
     const subj = await runGit(cwd, ["show", "-s", "--format=%s", target.sha]);
     scope = {
       kind: "commit",
@@ -552,7 +565,7 @@ export async function readProjectChanges(
   // A diff against the working tree still skips files git doesn't track; add them as new files.
   const untrackedPatches: FilePatch[] = [];
   let listTruncated = false;
-  if (target.kind !== "commit") {
+  if (target.kind === "branch" || target.kind === "uncommitted") {
     const untracked = await readUntracked(cwd);
     listTruncated = untracked.truncated;
     allFiles.push(...untracked.files);
@@ -662,36 +675,54 @@ export async function readProjectPatches(
   return { ok: true, patches: changes.patches };
 }
 
-export async function readProjectCommits(paseo: PaseoApi, agentId: string): Promise<CommitsResult> {
+/** git log's fields in the order parseLog reads them; no change id, and `%D` for refs. */
+const GIT_LOG_FORMAT = "--format=%x1f%H%x1f%h%x1f%x1f%s%x1f%an%x1f%at%x1f%x1f%x1f%D";
+
+/** A git commit from GIT_LOG_FORMAT's fields: `%D` ("HEAD -> main, origin/main, tag: v1") gives its refs and whether it is HEAD. */
+function gitCommitFromFields(fields: readonly string[]): CommitInfo {
+  const [sha = "", shortSha = "", , subject = "", author = "", at = "0", , , decorations = ""] = fields;
+  let workingCopy = false;
+  const refs = decorations
+    .split(", ")
+    .map((ref) => ref.trim())
+    .filter((ref) => ref !== "")
+    .flatMap((ref) => {
+      if (ref === "HEAD") {
+        workingCopy = true;
+        return [];
+      }
+      if (ref.startsWith("HEAD -> ")) {
+        workingCopy = true;
+        return [ref.slice("HEAD -> ".length)];
+      }
+      return [ref.replace(/^tag: /, "")];
+    });
+  return { sha, shortSha, changeId: null, subject, author, authoredAt: Number(at) || 0, workingCopy, refs };
+}
+
+export async function readProjectCommits(
+  paseo: PaseoApi,
+  agentId: string,
+  revs: string | null = null,
+  graph = false,
+): Promise<CommitsResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoCommits();
   const cwd = await resolveAgentCwd(paseo, agentId);
   if (!cwd) return failure("no-environment", "Couldn't find this agent's workspace, so there is nothing to read");
+  if ((await jjWorkspaceRoot(cwd)) !== null) return readJjCommits(cwd, revs, graph);
 
   const gitInfo = await detectGitBranches(cwd);
   if (!gitInfo.ok) return gitInfo;
 
-  const onBase = gitInfo.branch === gitInfo.base;
-  const range = onBase ? `-n ${MAX_COMMITS}` : `${gitInfo.baseRef}..HEAD`;
-  const logArgs = onBase
-    ? ["log", `-n`, String(MAX_COMMITS), "--format=%H%x09%h%x09%s%x09%an%x09%at"]
-    : ["log", range, "--format=%H%x09%h%x09%s%x09%an%x09%at"];
-  const logRes = await runGit(cwd, logArgs);
-  const commits = (logRes.ok ? logRes.stdout.split("\n") : [])
-    .filter((line) => line.trim() !== "")
-    .map((line) => {
-      const [sha = "", shortSha = "", subject = "", author = "", authoredAtStr = "0"] = line.split("\t");
-      return {
-        sha,
-        shortSha,
-        subject,
-        author,
-        authoredAt: Number(authoredAtStr) || 0,
-      };
-    });
+  const onBase = revs === null && gitInfo.branch === gitInfo.base;
+  const range = revs ?? (onBase ? "HEAD" : `${gitInfo.baseRef}..HEAD`);
+  const logRes = await runGit(cwd, ["log", "-n", String(MAX_COMMITS + 1), ...(graph ? ["--graph"] : []), GIT_LOG_FORMAT, range]);
+  if (!logRes.ok && revs !== null) return failure("unavailable", `git log ${revs}: ${logRes.error.split("\n").find((l) => l.startsWith("fatal")) ?? logRes.error}`);
+  const { commits, rows } = parseLog(logRes.ok ? logRes.stdout : "", graph, gitCommitFromFields);
 
   let ahead: number | null = null;
   let behind: number | null = null;
-  if (!onBase) {
+  if (!onBase && revs === null) {
     const counts = await runGit(cwd, ["rev-list", "--left-right", "--count", `${gitInfo.baseRef}...HEAD`]);
     if (counts.ok) {
       const [bStr, aStr] = counts.stdout.trim().split(/\s+/);
@@ -702,6 +733,8 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
 
   return {
     ok: true,
+    vcs: "git",
+    revs,
     branch: gitInfo.branch,
     checkout: gitInfo.checkout,
     head: gitInfo.head,
@@ -711,6 +744,7 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
     behind,
     commits: commits.slice(0, MAX_COMMITS),
     commitsTruncated: commits.length > MAX_COMMITS,
+    graph: graph ? rows.filter((row) => row.commit === null || row.commit < MAX_COMMITS) : null,
     takenAt: Date.now(),
     stored: false,
   };
@@ -719,34 +753,61 @@ export async function readProjectCommits(paseo: PaseoApi, agentId: string): Prom
 const PR_FIELDS =
   "number,title,url,state,isDraft,baseRefName,headRefName,reviewDecision,reviewRequests,mergeStateStatus,statusCheckRollup,updatedAt,autoMergeRequest";
 
-export async function readProjectPullRequest(paseo: PaseoApi, agentId: string): Promise<PullRequestResult> {
+export async function readProjectPullRequest(
+  paseo: PaseoApi,
+  agentId: string,
+  ref: PullRequestRef = null,
+): Promise<PullRequestResult> {
   if (isSyntheticGalleryAgent(agentId)) return demoPullRequest();
   const cwd = await resolveAgentCwd(paseo, agentId);
   if (!cwd) return failure("no-environment", "Couldn't find this agent's workspace, so there is nothing to read");
 
+  const jj = (await jjWorkspaceRoot(cwd)) !== null;
   const gitInfo = await detectGitBranches(cwd);
-  if (!gitInfo.ok) return gitInfo;
+  // A jj workspace without git (not colocated) still has a GitHub remote to ask.
+  const repo = !gitInfo.ok && jj ? await jjGithubRepo(cwd) : null;
+  if (!gitInfo.ok && repo === null) return gitInfo;
+  const branch = gitInfo.ok ? gitInfo.branch : null;
 
-  let stdout: string;
-  try {
-    ({ stdout } = await execFileAsync("gh", ["pr", "view", "--json", PR_FIELDS], { cwd, timeout: 10_000 }));
-  } catch (cause) {
-    const problem = pullRequestProblem(cause);
-    if (problem === null) return { ok: true, branch: gitInfo.branch, pullRequest: null, fetchedAt: Date.now() };
-    return failure("unavailable", problem);
+  // What to ask gh for: the number or branch named, this branch, or (detached, as jj always is) the branches here.
+  let lookups: (string | null)[];
+  if (ref !== null) lookups = [String(ref)];
+  else if (!jj && branch !== null) lookups = [null];
+  else lookups = jj ? await jjBranchBookmarks(cwd) : await gitBranchesAtHead(cwd, gitInfo.ok ? gitInfo.base : null);
+  if (lookups.length === 0) return { ok: true, branch, lookup: null, pullRequest: null, fetchedAt: Date.now() };
+
+  for (const lookup of lookups) {
+    const args = ["pr", "view", ...(lookup === null ? [] : [lookup]), "--json", PR_FIELDS, ...(repo === null ? [] : ["--repo", repo])];
+    let stdout: string;
+    try {
+      ({ stdout } = await execFileAsync("gh", args, { cwd, timeout: 10_000 }));
+    } catch (cause) {
+      const problem = pullRequestProblem(cause);
+      if (problem === null) continue;
+      return failure("unavailable", problem);
+    }
+    let pr: Record<string, unknown>;
+    try {
+      pr = JSON.parse(stdout) as Record<string, unknown>;
+    } catch {
+      return failure("unavailable", "gh pr view answered with something that isn't JSON");
+    }
+    const base = gitInfo.ok ? gitInfo.base : "";
+    return { ok: true, branch, lookup: lookup ?? branch, pullRequest: pullRequestInfo(pr, base, lookup ?? branch), fetchedAt: Date.now() };
   }
-  let pr: Record<string, unknown>;
-  try {
-    pr = JSON.parse(stdout) as Record<string, unknown>;
-  } catch {
-    return failure("unavailable", "gh pr view answered with something that isn't JSON");
-  }
-  return {
-    ok: true,
-    branch: gitInfo.branch,
-    pullRequest: pullRequestInfo(pr, gitInfo.base, gitInfo.branch),
-    fetchedAt: Date.now(),
-  };
+  return { ok: true, branch, lookup: lookups.filter((each) => each !== null).join(", ") || branch, pullRequest: null, fetchedAt: Date.now() };
+}
+
+/** Branches (local, then remote without the remote's name) at a detached HEAD, leaving out the base branch. */
+async function gitBranchesAtHead(cwd: string, base: string | null): Promise<string[]> {
+  const refs = await runGit(cwd, ["for-each-ref", "--points-at", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes"]);
+  if (!refs.ok) return [];
+  const names = refs.stdout
+    .split("\n")
+    .map((ref) => ref.trim())
+    .filter((ref) => ref !== "" && !ref.endsWith("/HEAD"))
+    .map((ref) => ref.replace(/^refs\/heads\//, "").replace(/^refs\/remotes\/[^/]+\//, ""));
+  return [...new Set(names)].filter((name) => name !== base && name !== base?.replace(/^[^/]+\//, ""));
 }
 
 /**
@@ -1104,15 +1165,17 @@ export function createProjectReader(
           agentId,
           request.target.kind === "commit"
             ? request.target.sha
-            : request.target.kind === "uncommitted"
-              ? "uncommitted"
-              : null,
+            : request.target.kind === "rev"
+              ? request.target.rev
+              : request.target.kind === "uncommitted"
+                ? "uncommitted"
+                : null,
           request.paths,
         );
       case "commits":
-        return readProjectCommits(paseo, agentId);
+        return readProjectCommits(paseo, agentId, request.revs, request.graph);
       case "pullRequest":
-        return readProjectPullRequest(paseo, agentId);
+        return readProjectPullRequest(paseo, agentId, request.ref);
       case "threads":
         return readProjectThreads(paseo, agentId, request.ids);
       case "environments":

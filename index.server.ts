@@ -28,6 +28,7 @@ import {
   webSearchRpc,
   webTileRpc,
 } from "./shared/rpc";
+import { parsePullRequestRef, parseRev } from "./shared/core/project";
 import { GENUI_BLOCK_KIND } from "./shared/segment";
 import { genuiSettings, parseFolders } from "./shared/settings";
 import {
@@ -201,12 +202,16 @@ export default function contribute(server: PluginServerContext) {
   server.handle(projectPatchesRpc, ({ agentId, target, paths }, { paseo }) =>
     readProjectPatches(paseo, agentId, target, paths),
   );
-  server.handle(projectCommitsRpc, ({ agentId }, { paseo }) =>
-    readProjectCommits(paseo, agentId),
-  );
-  server.handle(projectPullRequestRpc, ({ agentId }, { paseo }) =>
-    readProjectPullRequest(paseo, agentId),
-  );
+  server.handle(projectCommitsRpc, ({ agentId, revs, graph }, { paseo }) => {
+    const parsed = parseRev(revs ?? null, "Commits revs");
+    if (!parsed.ok) return { ok: false, reason: "invalid", message: parsed.error } as const;
+    return readProjectCommits(paseo, agentId, parsed.value, graph === true);
+  });
+  server.handle(projectPullRequestRpc, ({ agentId, ref }, { paseo }) => {
+    const parsed = parsePullRequestRef(ref ?? null);
+    if (!parsed.ok) return { ok: false, reason: "invalid", message: parsed.error } as const;
+    return readProjectPullRequest(paseo, agentId, parsed.value);
+  });
   server.handle(projectThreadsRpc, ({ agentId, ids }, { paseo }) =>
     readProjectThreads(paseo, agentId, ids),
   );

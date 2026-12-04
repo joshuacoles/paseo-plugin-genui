@@ -170,7 +170,7 @@ export const projectChangesRpc = defineRpc({
   name: "genui.project_changes",
   input: z.object({
     agentId: agentIdSchema,
-    target: z.string().max(64).nullable(),
+    target: z.string().max(256).nullable(),
     paths: z.array(z.string().max(1024)).max(MAX_PATH_FILTERS).nullable(),
     blockKey: blockKeySchema,
     refresh: z.boolean(),
@@ -182,7 +182,7 @@ export const projectPatchesRpc = defineRpc({
   name: "genui.project_patches",
   input: z.object({
     agentId: agentIdSchema,
-    target: z.string().max(64).nullable(),
+    target: z.string().max(256).nullable(),
     paths: z.array(filePath).min(1).max(25),
   }),
   output: z.custom<PatchesResult>(),
@@ -192,6 +192,8 @@ export const projectCommitsRpc = defineRpc({
   name: "genui.project_commits",
   input: z.object({
     agentId: agentIdSchema,
+    revs: z.string().max(256).nullable().optional(),
+    graph: z.boolean().optional(),
     blockKey: blockKeySchema,
     refresh: z.boolean(),
   }),
@@ -200,7 +202,7 @@ export const projectCommitsRpc = defineRpc({
 
 export const projectPullRequestRpc = defineRpc({
   name: "genui.project_pull_request",
-  input: z.object({ agentId: agentIdSchema }),
+  input: z.object({ agentId: agentIdSchema, ref: z.union([z.number(), z.string().max(256)]).nullable().optional() }),
   output: z.custom<PullRequestResult>(),
 });
 

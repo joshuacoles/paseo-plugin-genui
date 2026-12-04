@@ -15,6 +15,8 @@ import {
   REVIEW_LABEL,
   parseChangesTarget,
   parseCommitLimit,
+  parsePullRequestRef,
+  parseRev,
   parsePathFilter,
   parseThreadIds,
   scopeLabel,
@@ -191,23 +193,27 @@ export function Commits({ props }: { props: Props }) {
   const { theme, agentId, blockKey } = useUiRuntime();
   const projectRpc = useProjectRpc();
   const limitParsed = parseCommitLimit(props.limit);
+  const revsParsed = parseRev(props.revs, "Commits revs");
+  const revs = revsParsed.ok ? revsParsed.value : null;
+  const graph = props.graph === true;
   const [state, setState] = useState<CommitsResult | null>(null);
   const [openSha, setOpenSha] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!limitParsed.ok) return;
+    if (!limitParsed.ok || !revsParsed.ok) return;
     let live = true;
     void projectRpc
-      .commits({ agentId: agentId ?? "gallery", blockKey, refresh: false })
+      .commits({ agentId: agentId ?? "gallery", blockKey, refresh: false, revs, graph })
       .then((res) => {
         if (live) setState(res);
       });
     return () => {
       live = false;
     };
-  }, [agentId, blockKey, limitParsed.ok, projectRpc]);
+  }, [agentId, blockKey, limitParsed.ok, revsParsed.ok, revs, graph, projectRpc]);
 
   if (!limitParsed.ok) return <ErrorLine message={limitParsed.error} />;
+  if (!revsParsed.ok) return <ErrorLine message={revsParsed.error} />;
   if (state === null) {
     return (
       <View style={{ padding: 10, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
@@ -217,16 +223,25 @@ export function Commits({ props }: { props: Props }) {
   }
   if (!state.ok) return <ErrorLine message={state.message} />;
 
-  const commits = limitParsed.value ? state.commits.slice(0, limitParsed.value) : state.commits;
-  const heading = state.onBase
-    ? `Latest on ${state.branch ?? state.base}`
-    : `${state.branch ?? (state.head === null ? "HEAD" : `detached ${state.head}`)} vs ${state.base}`;
+  const jj = state.vcs === "jj";
+  const shown = limitParsed.value ? state.commits.slice(0, limitParsed.value) : state.commits;
+  const where = state.branch ?? (state.head === null ? "HEAD" : jj ? `@ ${state.head}` : `detached ${state.head}`);
+  const heading =
+    state.revs != null ? `${jj ? "revset" : "range"} ${state.revs}` : state.onBase ? `Latest on ${state.branch ?? state.base}` : `${where} vs ${state.base}`;
   const position = state.onBase || state.ahead === null ? null : `${state.ahead} ahead · ${state.behind ?? 0} behind`;
   const total = state.commits.length;
   const count =
-    commits.length < total
-      ? `${commits.length} of ${total}${state.commitsTruncated ? "+" : ""} commits`
+    shown.length < total
+      ? `${shown.length} of ${total}${state.commitsTruncated ? "+" : ""} commits`
       : `${total}${state.commitsTruncated ? "+" : ""} commit${total === 1 ? "" : "s"}`;
+  // The graph keeps every line up to the last commit shown; a limit cuts it there.
+  const rows =
+    state.graph != null
+      ? (() => {
+          const lastRow = state.graph.findIndex((row) => row.commit === shown.length - 1);
+          return state.graph.slice(0, lastRow === -1 ? state.graph.length : lastRow + 1);
+        })()
+      : shown.map((_, idx) => ({ graph: "", commit: idx }));
 
   return (
     <View
@@ -250,38 +265,73 @@ export function Commits({ props }: { props: Props }) {
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>{heading}</Text>
+        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+          {jj ? <Text style={{ color: theme.colors.foregroundMuted, fontWeight: "500" }}>jj · </Text> : null}
+          {heading}
+        </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
           {position !== null ? `${position} · ` : ""}
           {count}
         </Text>
       </View>
-      {commits.length === 0 ? (
+      {shown.length === 0 ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, paddingHorizontal: 10, paddingVertical: 8 }}>
-          No commits on this branch yet
+          {state.revs != null ? "No commits in this range" : "No commits on this branch yet"}
         </Text>
       ) : null}
-      {commits.map((c, idx) => {
+      {rows.map((row, idx) => {
+        const graphText =
+          row.graph !== "" ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12, lineHeight: 18 }}>{row.graph}</Text>
+          ) : null;
+        if (row.commit === null) {
+          return (
+            <View key={`g${idx}`} style={{ paddingHorizontal: 10 }}>
+              {graphText}
+            </View>
+          );
+        }
+        const c = shown[row.commit]!;
         const isOpen = openSha === c.sha;
+        const target = jj && c.changeId ? c.changeId : c.sha;
         return (
-          <View key={c.sha} style={{ borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }}>
+          <View
+            key={c.sha}
+            style={{ borderTopWidth: idx === 0 || state.graph != null ? 0 : StyleSheet.hairlineWidth, borderTopColor: theme.colors.border }}
+          >
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ expanded: isOpen }}
               onPress={() => setOpenSha(isOpen ? null : c.sha)}
               style={{
                 flexDirection: "row",
-                justifyContent: "space-between",
                 alignItems: "center",
                 gap: 8,
                 paddingHorizontal: 10,
-                paddingVertical: 7,
+                paddingVertical: state.graph != null ? 2 : 7,
+                backgroundColor: c.workingCopy ? theme.colors.surface1 : undefined,
               }}
             >
-              <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={12} color={theme.colors.foregroundMuted} />
-              <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 12 }}>{c.shortSha}</Text>
+              {graphText ?? <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} size={12} color={theme.colors.foregroundMuted} />}
+              {c.changeId ? (
+                <Text style={{ color: theme.colors.accent, fontFamily: "monospace", fontSize: 12, fontWeight: "700" }}>{c.changeId}</Text>
+              ) : null}
+              <Text style={{ color: c.changeId ? theme.colors.foregroundMuted : theme.colors.accent, fontFamily: "monospace", fontSize: 12 }}>
+                {c.shortSha}
+              </Text>
               <Text numberOfLines={isOpen ? undefined : 1} style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>
-                {c.subject}
+                {c.workingCopy ? <Text style={{ color: theme.colors.statusSuccess, fontWeight: "700" }}>{jj ? "@ " : "HEAD "}</Text> : null}
+                {(c.refs ?? []).map((ref) => (
+                  <Text key={ref} style={{ color: theme.colors.statusWarning, fontFamily: "monospace", fontSize: 11.5 }}>
+                    {ref}{" "}
+                  </Text>
+                ))}
+                {c.subject !== "" ? (
+                  c.subject
+                ) : (
+                  <Text style={{ color: theme.colors.foregroundMuted, fontStyle: "italic" }}>(no description)</Text>
+                )}
+                {c.empty ? <Text style={{ color: theme.colors.foregroundMuted }}> · empty</Text> : null}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
                 {c.author}
@@ -289,8 +339,8 @@ export function Commits({ props }: { props: Props }) {
               </Text>
             </Pressable>
             {isOpen ? (
-              <View style={{ paddingHorizontal: 10, paddingBottom: 8 }}>
-                <Changes props={{ target: c.sha }} />
+              <View style={{ paddingHorizontal: 10, paddingBottom: 8, paddingTop: 4 }}>
+                <Changes props={{ target }} />
               </View>
             ) : null}
           </View>
@@ -300,20 +350,25 @@ export function Commits({ props }: { props: Props }) {
   );
 }
 
-export function PullRequest() {
+export function PullRequest({ props }: { props: Props }) {
   const { theme, agentId } = useUiRuntime();
   const projectRpc = useProjectRpc();
+  const refParsed = parsePullRequestRef(props.pr);
+  const ref = refParsed.ok ? refParsed.value : null;
   const [state, setState] = useState<PullRequestResult | null>(null);
 
   useEffect(() => {
+    if (!refParsed.ok) return;
     let live = true;
-    void projectRpc.pullRequest({ agentId: agentId ?? "gallery" }).then((res) => {
+    void projectRpc.pullRequest({ agentId: agentId ?? "gallery", ref }).then((res) => {
       if (live) setState(res);
     });
     return () => {
       live = false;
     };
-  }, [agentId, projectRpc]);
+  }, [agentId, projectRpc, refParsed.ok, ref]);
+
+  if (!refParsed.ok) return <ErrorLine message={refParsed.error} />;
 
   if (state === null) {
     return (
@@ -327,7 +382,11 @@ export function PullRequest() {
     return (
       <View style={{ padding: 10, borderRadius: 8, backgroundColor: theme.colors.surface2 }}>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-          No open pull request for {state.branch ?? "this branch"}
+          {state.lookup
+            ? `No pull request for ${state.lookup}`
+            : state.branch !== null
+              ? `No pull request for ${state.branch}`
+              : "No branch or bookmark here to find a pull request by: name one, as PullRequest(123) or PullRequest(\"my-branch\")"}
         </Text>
       </View>
     );
