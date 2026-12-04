@@ -66,7 +66,8 @@ function jjRepo(): string {
   return dir;
 }
 
-describe.skipIf(!hasJj)("jj workspaces", () => {
+// Each test builds real jj and git repos: dozens of process spawns, slow under a parallel suite.
+describe.skipIf(!hasJj)("jj workspaces", { timeout: 30_000 }, () => {
   it("knows a jj workspace from a plain git worktree inside one", async () => {
     const dir = jjRepo();
     expect(await jjWorkspaceRoot(dir)).not.toBeNull();
@@ -226,7 +227,7 @@ describe.skipIf(!hasJj)("jj workspaces", () => {
   });
 });
 
-describe("git at a detached HEAD", () => {
+describe("git at a detached HEAD", { timeout: 30_000 }, () => {
   function detached(): string {
     const dir = mkdtempSync(join(tmpdir(), "genui-detached-"));
     dirs.push(dir);
