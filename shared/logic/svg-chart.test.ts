@@ -4,6 +4,7 @@ import {
   escapeXml,
   labelAnchor,
   labelExtent,
+  lineChart,
   lineChartBody,
   lineChartLayout,
   luminance,
@@ -42,8 +43,9 @@ describe("lineChartBody", () => {
 
   it("breaks a line where a value is missing", () => {
     const svg = chart(["a", "b", "c", "d"], [{ name: "A", values: [1, null, 3, 4] }]);
-    const d = /<path d="([^"]+)"/.exec(svg)![1]!;
-    expect(d.match(/M/g)).toHaveLength(2);
+    // One run before the gap (a, single point: no line) and one after it (c–d).
+    const paths = [...svg.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]!);
+    expect(paths.join("").match(/M/g)).toHaveLength(2);
   });
 
   it("draws zero in the axis ink when values go negative", () => {
@@ -124,5 +126,39 @@ describe("helpers", () => {
     expect(luminance("#ffffff")).toBeCloseTo(1);
     expect(luminance("#000")).toBe(0);
     expect(luminance("rgb(0,0,0)")).toBeNull();
+  });
+});
+
+describe("area and stacked area", () => {
+  const series = [
+    { name: "Images", values: [12, 15, null], color: "#111111" },
+    { name: "Logs", values: [4, 5, 6], color: "#222222" },
+  ];
+  const base = { labels: ["Jan", "Feb", "Mar"], series, width: 300, height: 200, inks };
+
+  it("stacks each series on the one below, a missing value counting as zero", () => {
+    const layout = lineChartLayout({ ...base, stacked: true });
+    // Logs sits on Images: its base is Images' top, and in Mar (Images missing) it starts from zero.
+    expect(layout.lows![1]![0]).toBeCloseTo(layout.ys[0]![0]!);
+    expect(layout.lows![1]![2]).toBeCloseTo(layout.lows![0]![2]!);
+  });
+
+  it("reads out each series, the total, and the stack tops", () => {
+    const readout = lineChart({ ...base, stacked: true, area: true, format: (v) => `${v} GB` }).hit(150, 100)!;
+    expect(readout.title).toBe("Feb");
+    expect(readout.rows).toEqual([
+      { color: "#111111", name: "Images", value: "15 GB" },
+      { color: "#222222", name: "Logs", value: "5 GB" },
+      { color: "", name: "Total", value: "20 GB" },
+    ]);
+    expect(readout.points).toHaveLength(2);
+    expect(readout.crosshair).toBeTruthy();
+  });
+
+  it("fills a single area from zero, under its line, and is a valid Icon SVG", () => {
+    const render = lineChart({ ...base, series: [{ name: "Net", values: [3, -2, 4], color: "#111111" }], area: true });
+    expect(render.body).toContain('fill-opacity="0.18"');
+    expect(render.body).toContain('stroke="#111111"');
+    expect(findSvgIconProblem(squareSvg(render.body, 300))).toBeNull();
   });
 });

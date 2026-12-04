@@ -4,7 +4,7 @@
 // `squareSvg` puts a W×H chart at the top of a W×W viewBox and the caller
 // clips the box to H.
 import { formatNumber } from "./values";
-import { niceScale } from "./chartMath";
+import { niceScale, stackSeries } from "./chartMath";
 
 /**
  * Categorical slots in fixed order (the dataviz reference palette: blue,
@@ -96,7 +96,38 @@ export function shownLabels(labels: readonly string[], xs: readonly number[]): n
   return [count - 1];
 }
 
-/** Where everything sits in a width × height line chart: shared by the drawing and the hover layer. */
+/** A value as the chart prints it (with its unit). */
+export type Format = (value: number) => string;
+
+/** One series' line in a read-out. An empty colour draws no swatch (a total). */
+export interface ReadoutRow {
+  readonly color: string;
+  readonly name: string;
+  readonly value: string;
+}
+
+/** What the read-out layer draws for a pointer or a finger at one place in the chart. */
+export interface Readout {
+  readonly title: string;
+  readonly rows: readonly ReadoutRow[];
+  /** The x the tooltip sits beside (on whichever side has room). */
+  readonly anchorX: number;
+  readonly crosshair?: { readonly x: number; readonly top: number; readonly bottom: number } | null;
+  /** A highlighted band, for bars. */
+  readonly band?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+  /** The marks under the pointer, ringed. */
+  readonly points: readonly { readonly x: number; readonly y: number; readonly color: string }[];
+}
+
+/** A chart drawn at a size: its SVG elements, and what sits under a point in it. */
+export interface ChartRender {
+  readonly body: string;
+  hit(x: number, y: number): Readout | null;
+}
+
+const defaultFormat: Format = (value) => formatNumber(value);
+
+/** Where everything sits in a width × height line or area chart: shared by the drawing and the read-out. */
 export interface LineChartLayout {
   readonly left: number;
   readonly right: number;
@@ -106,20 +137,38 @@ export interface LineChartLayout {
   /** A zero line inside the range, when values go negative. */
   readonly zeroY: number | null;
   readonly xs: readonly number[];
-  /** Each series' y per label, null where it has no value. */
+  /** Each series' y per label (its stack's top when stacked), null where it has no value. */
   readonly ys: readonly (readonly (number | null)[])[];
+  /** Where each series' fill ends below, per label: its stack's base when stacked, the baseline for an area; null for lines. */
+  readonly lows: readonly (readonly (number | null)[])[] | null;
 }
 
-export function lineChartLayout({ labels, series, width, height }: Pick<LineChartInput, "labels" | "series" | "width" | "height">): LineChartLayout {
-  const values = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
-  const scale = values.length > 0 ? niceScale(Math.min(...values), Math.max(...values), 4) : niceScale(0, 1, 4);
+export interface CartesianOptions {
+  /** Fill under each line, down to zero (or the bottom of the range). */
+  readonly area?: boolean;
+  /** Pile the series up: positives from zero up, negatives down. A missing value counts as zero. */
+  readonly stacked?: boolean;
+}
+
+export function lineChartLayout(
+  input: Pick<LineChartInput, "labels" | "series" | "width" | "height"> & CartesianOptions,
+): LineChartLayout {
+  const { labels, series, width, height } = input;
+  const stacked = input.stacked === true;
+  const filled = stacked || input.area === true;
+  const stacks = stacked ? stackSeries(series.map((s) => labels.map((_, i) => s.values[i] ?? 0))) : null;
+  const domain = stacks
+    ? stacks.flatMap((row) => row.flatMap((segment) => (segment ? [segment.from, segment.to] : [])))
+    : series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const scale = domain.length > 0 ? niceScale(Math.min(...domain), Math.max(...domain), 4, filled) : niceScale(0, 1, 4, filled);
   const tickText = scale.ticks.map((tick) => formatNumber(tick));
   const left = Math.ceil(Math.max(...tickText.map((t) => t.length)) * CHAR) + 10;
   const right = width - 12;
   const top = 8;
   const bottom = height - 22;
   const y = (v: number) => bottom - ((v - scale.min) / (scale.max - scale.min || 1)) * (bottom - top);
-  const xs = xPositions(labels.length, left, right);
+  const baseline = y(scale.min <= 0 && scale.max >= 0 ? 0 : scale.min);
+  const valueAt = (s: LineSeries, i: number) => (s.values[i] === null || s.values[i] === undefined ? null : s.values[i]!);
   return {
     left,
     right,
@@ -127,13 +176,27 @@ export function lineChartLayout({ labels, series, width, height }: Pick<LineChar
     bottom,
     ticks: scale.ticks.map((value, i) => ({ value, y: y(value), text: tickText[i]! })),
     zeroY: scale.min < 0 && scale.max > 0 ? y(0) : null,
-    xs,
-    ys: series.map((s) => labels.map((_, i) => (s.values[i] === null || s.values[i] === undefined ? null : y(s.values[i]!)))),
+    xs: xPositions(labels.length, left, right),
+    ys: series.map((s, si) =>
+      labels.map((_, i) => {
+        if (stacks) return stacks[si]![i] ? y(stacks[si]![i]!.to) : null;
+        const v = valueAt(s, i);
+        return v === null ? null : y(v);
+      }),
+    ),
+    lows: !filled
+      ? null
+      : series.map((s, si) =>
+          labels.map((_, i) => {
+            if (stacks) return stacks[si]![i] ? y(stacks[si]![i]!.from) : null;
+            return valueAt(s, i) === null ? null : baseline;
+          }),
+        ),
   };
 }
 
 /** The label nearest an x position in the chart, for hover and touch. */
-export function nearestIndex(layout: LineChartLayout, x: number): number | null {
+export function nearestIndex(layout: Pick<LineChartLayout, "xs">, x: number): number | null {
   if (layout.xs.length === 0) return null;
   let best = 0;
   for (let i = 1; i < layout.xs.length; i++) {
@@ -142,49 +205,111 @@ export function nearestIndex(layout: LineChartLayout, x: number): number | null 
   return best;
 }
 
-/** The chart's elements, drawn in a `width × height` box. */
-export function lineChartBody(input: LineChartInput): string {
-  const { labels, series, height, inks } = input;
-  const layout = lineChartLayout(input);
-  const { left, right, bottom, xs, ys } = layout;
+/** The recessive grid: gridlines with their values, zero in the axis ink, and the bottom axis. */
+function gridElements(layout: Pick<LineChartLayout, "ticks" | "zeroY" | "left" | "right" | "bottom">, inks: ChartInks): string[] {
   const parts: string[] = [];
-
-  // Recessive grid and its labels; zero, when inside the range, in the axis ink.
   for (const tick of layout.ticks) {
     const ty = n(tick.y);
     const isZero = tick.value === 0 && layout.zeroY !== null;
-    parts.push(`<line x1="${left}" x2="${right}" y1="${ty}" y2="${ty}" stroke="${isZero ? inks.axis : inks.grid}" stroke-width="1"/>`);
-    parts.push(`<text x="${left - 6}" y="${n(ty + FONT * 0.35)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(tick.text)}</text>`);
+    parts.push(`<line x1="${layout.left}" x2="${layout.right}" y1="${ty}" y2="${ty}" stroke="${isZero ? inks.axis : inks.grid}" stroke-width="1"/>`);
+    parts.push(`<text x="${layout.left - 6}" y="${n(ty + FONT * 0.35)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(tick.text)}</text>`);
   }
-  parts.push(`<line x1="${left}" x2="${right}" y1="${n(bottom)}" y2="${n(bottom)}" stroke="${inks.axis}" stroke-width="1"/>`);
+  parts.push(`<line x1="${layout.left}" x2="${layout.right}" y1="${n(layout.bottom)}" y2="${n(layout.bottom)}" stroke="${inks.axis}" stroke-width="1"/>`);
+  return parts;
+}
 
-  for (const i of shownLabels(labels, xs)) {
-    parts.push(`<text x="${n(xs[i]!)}" y="${height - 6}" font-size="${FONT}" fill="${inks.muted}" text-anchor="${labelAnchor(i, labels.length)}">${escapeXml(labels[i]!)}</text>`);
-  }
+/** The x labels that fit, the ends aligned to the plot's edges. */
+function xLabelElements(labels: readonly string[], xs: readonly number[], height: number, inks: ChartInks): string[] {
+  return shownLabels(labels, xs).map(
+    (i) =>
+      `<text x="${n(xs[i]!)}" y="${height - 6}" font-size="${FONT}" fill="${inks.muted}" text-anchor="${labelAnchor(i, labels.length)}">${escapeXml(labels[i]!)}</text>`,
+  );
+}
 
-  // Lines: 2px, broken where a value is missing; markers when there are few points.
-  const markers = labels.length <= 16;
-  series.forEach((s, si) => {
-    let d = "";
-    let pen = false;
-    ys[si]!.forEach((py, i) => {
-      if (py === null) {
-        pen = false;
-        return;
+/** Runs of consecutive labels where both edges have a value, for lines and fills broken at gaps. */
+function runs(tops: readonly (number | null)[], lows: readonly (number | null)[] | null): number[][] {
+  const out: number[][] = [];
+  let run: number[] = [];
+  tops.forEach((top, i) => {
+    if (top === null || (lows !== null && lows[i] === null)) {
+      if (run.length > 0) out.push(run);
+      run = [];
+    } else run.push(i);
+  });
+  if (run.length > 0) out.push(run);
+  return out;
+}
+
+/**
+ * A line chart, or an area chart with `area`, stacked with `stacked`: 2px lines broken at gaps,
+ * fills under them, markers ringed in the surface colour when there are few points. Stacked
+ * layers are separated by a 2px surface line along each one's top.
+ */
+export function lineChart(input: LineChartInput & CartesianOptions & { readonly format?: Format }): ChartRender {
+  const { labels, series, height, inks } = input;
+  const format = input.format ?? defaultFormat;
+  const stacked = input.stacked === true;
+  const layout = lineChartLayout(input);
+  const { xs, ys, lows } = layout;
+  const parts = gridElements(layout, inks);
+  parts.push(...xLabelElements(labels, xs, height, inks));
+
+  const path = (indices: readonly number[], at: (i: number) => number) =>
+    indices.map((i, k) => `${k === 0 ? "M" : "L"}${n(xs[i]!)} ${n(at(i))}`).join("");
+
+  if (lows !== null) {
+    series.forEach((s, si) => {
+      for (const run of runs(ys[si]!, lows[si]!)) {
+        if (run.length < 2) continue;
+        const upper = path(run, (i) => ys[si]![i]!);
+        const lower = [...run].reverse().map((i) => `L${n(xs[i]!)} ${n(lows[si]![i]!)}`).join("");
+        parts.push(`<path d="${upper}${lower}Z" fill="${s.color}" fill-opacity="${stacked ? 0.85 : 0.18}" stroke="none"/>`);
+        // A surface-coloured edge parts stacked layers; a single area keeps its coloured line.
+        if (stacked) parts.push(`<path d="${upper}" fill="none" stroke="${inks.surface}" stroke-width="2" stroke-linejoin="round"/>`);
       }
-      d += `${pen ? "L" : "M"}${n(xs[i]!)} ${n(py)}`;
-      pen = true;
     });
-    if (d) parts.push(`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
-    if (markers) {
+  }
+  if (!stacked) {
+    const markers = labels.length <= 16;
+    series.forEach((s, si) => {
+      for (const run of runs(ys[si]!, null)) {
+        parts.push(`<path d="${path(run, (i) => ys[si]![i]!)}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+      }
+      if (!markers) return;
       ys[si]!.forEach((py, i) => {
         if (py === null) return;
-        // A ring in the surface colour keeps overlapping markers apart.
         parts.push(`<circle cx="${n(xs[i]!)}" cy="${n(py)}" r="4" fill="${s.color}" stroke="${inks.surface}" stroke-width="2"/>`);
       });
-    }
-  });
-  return parts.join("");
+    });
+  }
+
+  return {
+    body: parts.join(""),
+    hit(x) {
+      const i = nearestIndex(layout, x);
+      if (i === null) return null;
+      const rows: ReadoutRow[] = series.map((s) => {
+        const v = s.values[i];
+        return { color: s.color, name: s.name, value: v === null || v === undefined ? "—" : format(v) };
+      });
+      if (stacked && series.length > 1) {
+        const total = series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0);
+        rows.push({ color: "", name: "Total", value: format(total) });
+      }
+      return {
+        title: labels[i] ?? "",
+        rows,
+        anchorX: xs[i]!,
+        crosshair: { x: xs[i]!, top: layout.top, bottom: layout.bottom },
+        points: series.flatMap((s, si) => (ys[si]![i] === null ? [] : [{ x: xs[i]!, y: ys[si]![i]!, color: s.color }])),
+      };
+    },
+  };
+}
+
+/** The line chart's elements, drawn in a `width × height` box. */
+export function lineChartBody(input: LineChartInput): string {
+  return lineChart(input).body;
 }
 
 /** `body` (drawn in a width × height box) as an SVG of exactly that size, for the web's DOM. */

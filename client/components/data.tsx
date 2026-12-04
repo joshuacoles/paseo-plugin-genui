@@ -1,10 +1,10 @@
 import { Icon, ScrollView as PanelAwareScrollView, copyText, useToast } from "@getpaseo/plugin/client/react-native";
 import { InlineMarkdown } from "../markdown";
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollView as RNScrollView } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { percentages, pieSlices } from "../../shared/logic/chartMath";
-import { lineChartBody, lineChartLayout, luminance, nearestIndex, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg } from "../../shared/logic/svg-chart";
+import { lineChart, luminance, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
 import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -176,7 +176,9 @@ export function Chart({ props }: { props: Props }) {
 
   if (series.length === 0) return <ErrorLine message="Chart series is empty" />;
 
-  if (chartType === "line") return <SvgLineChart labels={labels} series={series} unit={unit} />;
+  const stacked = props.stacked === true;
+  if (chartType === "line") return <SvgLineChart labels={labels} series={series} unit={unit} stacked={stacked} area={stacked} />;
+  if (chartType === "area") return <SvgLineChart labels={labels} series={series} unit={unit} area stacked={stacked} />;
 
   if (chartType === "pie" || chartType === "funnel") {
     const first = series[0]!;
@@ -348,175 +350,243 @@ function lineChartHeight(width: number): number {
 /** React's own createElement, for DOM elements react-native-web passes through (the web's SVG). */
 const domElement = React.createElement as unknown as (type: string, props: Record<string, unknown>) => React.ReactElement;
 
-/**
- * A line chart drawn as SVG: real DOM SVG on the web and desktop, and on iOS and Android through
- * the plugin Icon, the one SVG renderer a plugin can reach there. Icon draws at a square size, so
- * native gets a width × width SVG with the chart in its top lineChartHeight(width) px, clipped below.
- * A layer of Views over either one reads values out: hover on the web, tap and drag on a phone.
- */
-function SvgLineChart({ labels, series, unit }: { labels: string[]; series: ParsedSeries[]; unit: string }) {
+/** The theme's chart colours: series in fixed order, light or dark steps by the surface, and the inks. */
+function useChartTheme() {
   const { theme } = useUiRuntime();
-  const [width, setWidth] = useState(0);
-  const [active, setActive] = useState<number | null>(null);
   // Dark by the surface; by the ink when the surface isn't a hex colour.
   const surfaceLight = luminance(theme.colors.surface1);
   const dark = surfaceLight !== null ? surfaceLight < 0.4 : (luminance(theme.colors.foreground) ?? 0) > 0.5;
-  const palette = dark ? SERIES_DARK : SERIES_LIGHT;
-  const height = lineChartHeight(width);
-  const web = Platform.OS === "web";
-  // Fixed order, never cycled: past the palette, series aren't drawn rather than repainted.
-  const drawn = useMemo(
-    () => series.slice(0, palette.length).map((s, idx) => ({ name: s.name, values: s.values, color: palette[idx]! })),
-    [series, palette],
+  return useMemo(
+    () => ({
+      theme,
+      palette: dark ? SERIES_DARK : SERIES_LIGHT,
+      inks: {
+        text: theme.colors.foreground,
+        muted: theme.colors.foregroundMuted,
+        grid: theme.colors.border,
+        axis: theme.colors.foregroundMuted,
+        surface: theme.colors.surface1,
+      },
+    }),
+    [theme, dark],
   );
-  const inks = {
-    text: theme.colors.foreground,
-    muted: theme.colors.foregroundMuted,
-    grid: theme.colors.border,
-    axis: theme.colors.foregroundMuted,
-    surface: theme.colors.surface1,
-  };
-  const layout = useMemo(
-    () => (width > 0 ? lineChartLayout({ labels, series: drawn, width, height }) : null),
-    [labels, drawn, width, height],
-  );
-  const body = useMemo(
-    () => (width > 0 ? lineChartBody({ labels, series: drawn, width, height, inks }) : null),
-    // inks follow the theme.
-    [labels, drawn, width, height, theme],
-  );
-  const fmt = (v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v));
-  const pick = (x: number | undefined) => {
-    if (layout === null || x === undefined || !Number.isFinite(x)) return;
-    setActive(nearestIndex(layout, x));
-  };
+}
 
-  const readout =
-    layout !== null && active !== null && active < labels.length ? (
-      <>
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: layout.xs[active]! - 0.5,
-            top: layout.top,
-            width: 1,
-            height: layout.bottom - layout.top,
-            backgroundColor: theme.colors.foregroundMuted,
-            opacity: 0.6,
-          }}
-        />
-        {drawn.map((s, si) => {
-          const py = layout.ys[si]![active];
-          if (py === null || py === undefined) return null;
-          return (
-            <View
-              key={s.name}
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                left: layout.xs[active]! - 6,
-                top: py - 6,
-                width: 12,
-                height: 12,
-                borderRadius: 6,
-                backgroundColor: s.color,
-                borderWidth: 2,
-                borderColor: theme.colors.surface1,
-              }}
-            />
-          );
-        })}
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: layout.top,
-            // Beside the crosshair, on whichever side has room.
-            ...(layout.xs[active]! > width / 2
-              ? { right: width - layout.xs[active]! + 10 }
-              : { left: layout.xs[active]! + 10 }),
-            maxWidth: Math.max(140, width / 2 - 20),
-            paddingHorizontal: 8,
-            paddingVertical: 6,
-            gap: 3,
-            borderRadius: 6,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface2,
-          }}
-        >
-          <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>{labels[active]}</Text>
-          {drawn.map((s) => {
-            const v = s.values[active];
-            return (
-              <View key={s.name} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: s.color }} />
-                {drawn.length > 1 ? (
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{s.name}</Text>
-                ) : null}
-                <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-                  {v === null || v === undefined ? "—" : fmt(v)}
-                </Text>
-              </View>
-            );
-          })}
-        </View>
-      </>
-    ) : null;
+/** The series a chart draws, coloured in fixed order; past the palette, series aren't drawn rather than repainted. */
+function colouredSeries(series: readonly ParsedSeries[], palette: readonly string[]) {
+  return series.slice(0, palette.length).map((s, idx) => ({ name: s.name, values: s.values, color: palette[idx]! }));
+}
+
+/** A legend for two or more series (a single series is named by its card), and the unit. */
+function ChartLegend({ series, unit, swatch = "line" }: { series: readonly { name: string; color: string }[]; unit: string; swatch?: "line" | "box" | "dot" }) {
+  const { theme } = useUiRuntime();
+  if (series.length < 2 && !unit) return null;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+      {series.length > 1
+        ? series.map((s) => (
+            <View key={s.name} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <View
+                style={
+                  swatch === "line"
+                    ? { width: 12, height: 2, borderRadius: 1, backgroundColor: s.color }
+                    : { width: 9, height: 9, borderRadius: swatch === "dot" ? 4.5 : 2, backgroundColor: s.color }
+                }
+              />
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{s.name}</Text>
+            </View>
+          ))
+        : null}
+      {unit ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>({unit})</Text> : null}
+    </View>
+  );
+}
+
+/**
+ * Any chart drawn as SVG: real DOM SVG on the web and desktop, and on iOS and Android through the
+ * plugin Icon, the one SVG renderer a plugin can reach there. Icon draws at a square size, so
+ * native gets a width × width SVG with the chart at its top, clipped below. A layer of Views over
+ * either reads values out with what the chart's `hit` returns: hover on the web, tap and drag on
+ * a phone.
+ */
+function ChartFrame({
+  build,
+  heightFor = lineChartHeight,
+  legend,
+  accessibilityLabel,
+}: {
+  build(width: number, height: number): ChartRender | null;
+  heightFor?(width: number): number;
+  legend?: React.ReactNode;
+  accessibilityLabel: string;
+}) {
+  const [width, setWidth] = useState(0);
+  const [readout, setReadout] = useState<Readout | null>(null);
+  const height = heightFor(width);
+  const web = Platform.OS === "web";
+  const render = useMemo(() => (width > 0 ? build(width, height) : null), [build, width, height]);
+  const pick = (x: number | undefined, y: number | undefined) => {
+    if (render === null || x === undefined || !Number.isFinite(x)) return;
+    setReadout(render.hit(x, y !== undefined && Number.isFinite(y) ? y : height / 2));
+  };
+  const layer = readout !== null ? <ReadoutLayer readout={readout} width={width} height={height} /> : null;
 
   return (
     <View style={{ gap: 6 }}>
-      {drawn.length > 1 || unit ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-          {drawn.length > 1
-            ? drawn.map((s) => (
-                <View key={s.name} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <View style={{ width: 12, height: 2, borderRadius: 1, backgroundColor: s.color }} />
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{s.name}</Text>
-                </View>
-              ))
-            : null}
-          {unit ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>({unit})</Text> : null}
-        </View>
-      ) : null}
-      <TouchOwner
-        onWidth={setWidth}
-        width={width}
-        height={height}
-        accessibilityLabel={`Line chart of ${drawn.map((s) => s.name).join(", ")} over ${labels.length} points`}
-      >
-        {body === null
+      {legend}
+      <TouchOwner onWidth={setWidth} width={width} height={height} accessibilityLabel={accessibilityLabel}>
+        {render === null
           ? null
           : web
-            ? domElement("div", { style: { width, height }, dangerouslySetInnerHTML: { __html: rectSvg(body, width, height) } })
-            : <Icon icon={{ svg: squareSvg(body, width) }} size={width} />}
+            ? domElement("div", { style: { width, height }, dangerouslySetInnerHTML: { __html: rectSvg(render.body, width, height) } })
+            : <Icon icon={{ svg: squareSvg(render.body, width) }} size={width} />}
         {web ? (
           // The web: hover, and press for touch screens running the web app.
           <View
             style={StyleSheet.absoluteFill}
             onStartShouldSetResponder={() => true}
             onResponderTerminationRequest={() => true}
-            onResponderGrant={(event) => pick(event.nativeEvent.locationX)}
-            onResponderMove={(event) => pick(event.nativeEvent.locationX)}
+            onResponderGrant={(event) => pick(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+            onResponderMove={(event) => pick(event.nativeEvent.locationX, event.nativeEvent.locationY)}
             {...{
-              onPointerMove: (event: { nativeEvent: { offsetX?: number; locationX?: number } }) =>
-                pick(event.nativeEvent.offsetX ?? event.nativeEvent.locationX),
-              onPointerLeave: () => setActive(null),
+              onPointerMove: (event: { nativeEvent: { offsetX?: number; offsetY?: number; locationX?: number; locationY?: number } }) =>
+                pick(event.nativeEvent.offsetX ?? event.nativeEvent.locationX, event.nativeEvent.offsetY ?? event.nativeEvent.locationY),
+              onPointerLeave: () => setReadout(null),
             }}
           >
-            {readout}
+            {layer}
           </View>
         ) : (
           <>
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              {readout}
+              {layer}
             </View>
             <TouchScrubber width={width} onPick={pick} />
           </>
         )}
       </TouchOwner>
     </View>
+  );
+}
+
+/** The read-out: a crosshair or a band, the marks under the pointer ringed, and a tooltip beside them. */
+function ReadoutLayer({ readout, width, height }: { readout: Readout; width: number; height: number }) {
+  const { theme } = useUiRuntime();
+  const right = readout.anchorX > width / 2;
+  return (
+    <>
+      {readout.band ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: readout.band.x,
+            top: readout.band.y,
+            width: readout.band.width,
+            height: readout.band.height,
+            backgroundColor: theme.colors.foregroundMuted,
+            opacity: 0.12,
+            borderRadius: 4,
+          }}
+        />
+      ) : null}
+      {readout.crosshair ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: readout.crosshair.x - 0.5,
+            top: readout.crosshair.top,
+            width: 1,
+            height: readout.crosshair.bottom - readout.crosshair.top,
+            backgroundColor: theme.colors.foregroundMuted,
+            opacity: 0.6,
+          }}
+        />
+      ) : null}
+      {readout.points.map((point, idx) => (
+        <View
+          key={idx}
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            left: point.x - 6,
+            top: point.y - 6,
+            width: 12,
+            height: 12,
+            borderRadius: 6,
+            backgroundColor: point.color,
+            borderWidth: 2,
+            borderColor: theme.colors.surface1,
+          }}
+        />
+      ))}
+      <View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          top: Math.min(8, height / 4),
+          // Beside the anchor, on whichever side has room.
+          ...(right ? { right: width - readout.anchorX + 10 } : { left: readout.anchorX + 10 }),
+          maxWidth: Math.max(140, width / 2 - 20),
+          paddingHorizontal: 8,
+          paddingVertical: 6,
+          gap: 3,
+          borderRadius: 6,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: theme.colors.border,
+          backgroundColor: theme.colors.surface2,
+        }}
+      >
+        {readout.title ? (
+          <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>{readout.title}</Text>
+        ) : null}
+        {readout.rows.map((row, idx) => (
+          <View key={`${row.name}:${idx}`} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {row.color ? (
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: row.color }} />
+            ) : (
+              <View style={{ width: 8 }} />
+            )}
+            {row.name && (readout.rows.length > 1 || !row.color) ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{row.name}</Text>
+            ) : null}
+            <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>{row.value}</Text>
+          </View>
+        ))}
+      </View>
+    </>
+  );
+}
+
+/** Line and area charts (`area`; stacked with `stacked`). */
+function SvgLineChart({
+  labels,
+  series,
+  unit,
+  area = false,
+  stacked = false,
+}: {
+  labels: string[];
+  series: ParsedSeries[];
+  unit: string;
+  area?: boolean;
+  stacked?: boolean;
+}) {
+  const { palette, inks } = useChartTheme();
+  const drawn = useMemo(() => colouredSeries(series, palette), [series, palette]);
+  const format = useCallback((v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v)), [unit]);
+  const build = useCallback(
+    (width: number, height: number) => lineChart({ labels, series: drawn, width, height, inks, area, stacked, format }),
+    [labels, drawn, inks, area, stacked, format],
+  );
+  const kind = stacked ? "Stacked area chart" : area ? "Area chart" : "Line chart";
+  return (
+    <ChartFrame
+      build={build}
+      legend={<ChartLegend series={drawn} unit={unit} swatch={area || stacked ? "box" : "line"} />}
+      accessibilityLabel={`${kind} of ${drawn.map((s) => s.name).join(", ")} over ${labels.length} points`}
+    />
   );
 }
 
@@ -556,11 +626,11 @@ const SCRUB_REACH = 1;
  * finger landed, a drag turns how far it has scrolled into how far the finger moved, and on
  * release it returns to the middle unseen. A vertical swipe still scrolls the chat.
  */
-function TouchScrubber({ width, onPick }: { width: number; onPick(x: number): void }) {
+function TouchScrubber({ width, onPick }: { width: number; onPick(x: number, y: number): void }) {
   const scroller = React.useRef<RNScrollView | null>(null);
   const rest = width * SCRUB_REACH;
   const offset = React.useRef(rest);
-  const start = React.useRef<{ x: number; offset: number } | null>(null);
+  const start = React.useRef<{ x: number; y: number; offset: number } | null>(null);
   const dragging = React.useRef(false);
 
   const recenter = () => {
@@ -588,8 +658,10 @@ function TouchScrubber({ width, onPick }: { width: number; onPick(x: number): vo
       onTouchStart={(event) => {
         // Inside the content, so the finger's x on the chart is its x less how far it's scrolled.
         const x = event.nativeEvent.locationX - offset.current;
-        start.current = { x, offset: offset.current };
-        onPick(x);
+        // A drag only moves along x (a vertical one scrolls the chat), so y stays where it landed.
+        const y = event.nativeEvent.locationY;
+        start.current = { x, y, offset: offset.current };
+        onPick(x, y);
       }}
       onScrollBeginDrag={() => {
         dragging.current = true;
@@ -597,7 +669,9 @@ function TouchScrubber({ width, onPick }: { width: number; onPick(x: number): vo
       onScroll={(event) => {
         offset.current = event.nativeEvent.contentOffset.x;
         // A finger moving right scrolls the content back: the chart x moves the other way.
-        if (dragging.current && start.current) onPick(start.current.x + (start.current.offset - offset.current));
+        if (dragging.current && start.current) {
+          onPick(start.current.x + (start.current.offset - offset.current), start.current.y);
+        }
       }}
       onScrollEndDrag={() => {
         dragging.current = false;
