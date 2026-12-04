@@ -4,7 +4,7 @@
 // `squareSvg` puts a W×H chart at the top of a W×W viewBox and the caller
 // clips the box to H.
 import { formatNumber } from "./values";
-import { niceScale, stackSeries } from "./chartMath";
+import { nearestPoint, niceScale, numericValue, radarPoint, scatterPoints, stackSeries } from "./chartMath";
 
 /**
  * Categorical slots in fixed order (the dataviz reference palette: blue,
@@ -492,6 +492,172 @@ export function barChart(
           ? { x: start, y: top, width: bandSize, height: bottom - top }
           : { x: left, y: start, width: right - left, height: bandSize },
         points: [],
+      };
+    },
+  };
+}
+
+// ── Scatter ──────────────────────────────────────────────────────────────────
+
+/** How near (px) a pointer has to be to a point to read it out: bigger than the mark, as touch needs. */
+const HIT_RADIUS = 24;
+
+/**
+ * A scatter chart: the labels are the x values (numbers), each series a set of dots. When the
+ * labels aren't all numbers they become evenly spaced categories. Both axes get readable scales
+ * and recessive gridlines; the read-out picks the nearest dot within HIT_RADIUS.
+ */
+export function scatterChart(input: LineChartInput & { readonly format?: Format }): ChartRender {
+  const { labels, series, width, height, inks } = input;
+  const format = input.format ?? defaultFormat;
+  const numeric = labels.map((label) => numericValue(label));
+  const categorical = labels.length > 0 && numeric.some((x) => x === null);
+  const xValues = categorical ? labels.map((_, i) => i) : (numeric as number[]);
+  const yValues = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const yScale = yValues.length > 0 ? niceScale(Math.min(...yValues), Math.max(...yValues), 4) : niceScale(0, 1, 4);
+  const xScale = xValues.length > 0 ? niceScale(Math.min(...xValues), Math.max(...xValues), 5) : niceScale(0, 1, 5);
+  const yText = yScale.ticks.map((t) => formatNumber(t));
+  const left = Math.ceil(Math.max(...yText.map((t) => t.length)) * CHAR) + 10;
+  const right = width - 16;
+  const top = 10;
+  const bottom = height - 22;
+  const px = (x: number) =>
+    categorical
+      ? left + ((right - left) * (x + 0.5)) / Math.max(1, labels.length)
+      : left + ((x - xScale.min) / (xScale.max - xScale.min || 1)) * (right - left);
+  const py = (y: number) => bottom - ((y - yScale.min) / (yScale.max - yScale.min || 1)) * (bottom - top);
+  const parts = gridElements(
+    { ticks: yScale.ticks.map((value, i) => ({ value, y: py(value), text: yText[i]! })), zeroY: yScale.min < 0 && yScale.max > 0 ? py(0) : null, left, right, bottom },
+    inks,
+  );
+  if (categorical) {
+    const centres = labels.map((_, i) => px(i));
+    for (const i of shownLabels(labels, centres)) {
+      parts.push(`<text x="${n(centres[i]!)}" y="${height - 6}" font-size="${FONT}" fill="${inks.muted}" text-anchor="middle">${escapeXml(labels[i]!)}</text>`);
+    }
+  } else {
+    xScale.ticks.forEach((tick, i) => {
+      const x = n(px(tick));
+      if (i > 0) parts.push(`<line x1="${x}" x2="${x}" y1="${top}" y2="${n(bottom)}" stroke="${inks.grid}" stroke-width="1"/>`);
+      const anchor = i === 0 ? "start" : i === xScale.ticks.length - 1 ? "end" : "middle";
+      parts.push(`<text x="${x}" y="${height - 6}" font-size="${FONT}" fill="${inks.muted}" text-anchor="${anchor}">${escapeXml(formatNumber(tick))}</text>`);
+    });
+  }
+  const points = scatterPoints(xValues, series.map((s) => s.values)).map((point) => ({
+    ...point,
+    sx: px(point.x),
+    sy: py(point.y),
+  }));
+  for (const point of points) {
+    // Slightly see-through, ringed in the surface colour, so overlapping dots stay countable.
+    parts.push(`<circle cx="${n(point.sx)}" cy="${n(point.sy)}" r="4.5" fill="${series[point.series]!.color}" fill-opacity="0.9" stroke="${inks.surface}" stroke-width="1.5"/>`);
+  }
+  return {
+    body: parts.join(""),
+    hit(x, y) {
+      const found = nearestPoint(points.map((p) => [p.sx, p.sy] as const), x, y, HIT_RADIUS);
+      if (found === null) return null;
+      const point = points[found]!;
+      const s = series[point.series]!;
+      return {
+        title: categorical ? labels[point.index]! : `x = ${labels[point.index]}`,
+        rows: [{ color: s.color, name: s.name, value: format(point.y) }],
+        anchorX: point.sx,
+        points: [{ x: point.sx, y: point.sy, color: s.color }],
+      };
+    },
+  };
+}
+
+// ── Radar ────────────────────────────────────────────────────────────────────
+
+/** Whether spoke `axis` of `count` points sideways (its name sits left or right of the rim, not above or below). */
+function sideSpoke(axis: number, count: number): boolean {
+  return Math.abs(Math.sin((axis / count) * Math.PI * 2)) >= 0.2;
+}
+
+/**
+ * The radar's radius at a width: what's left after the side spokes' names (capped at 30% of the
+ * width each side), at most 160px. The top and bottom names have the full width, so they don't
+ * shrink it.
+ */
+function radarRadius(labels: readonly string[], width: number): number {
+  const side = Math.max(0, ...labels.map((label, i) => (sideSpoke(i, labels.length) ? label.length * CHAR : 0)));
+  return Math.max(40, Math.min(160, width / 2 - Math.min(side, width * 0.3) - 14));
+}
+
+/** A radar chart's height: the circle plus room for the names above and below it. */
+export function radarChartHeight(labels: readonly string[], width: number): number {
+  return Math.round(radarRadius(labels, width) * 2 + 56);
+}
+
+/**
+ * A radar chart: a spoke per label (the first straight up, then clockwise), rings at readable
+ * steps from zero, and each series a translucent polygon with a 2px edge. The read-out takes the
+ * spoke nearest the pointer's angle.
+ */
+export function radarChart(input: LineChartInput & { readonly format?: Format }): ChartRender {
+  const { labels, series, width, height, inks } = input;
+  const format = input.format ?? defaultFormat;
+  const count = labels.length;
+  const values = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const scale = niceScale(0, Math.max(0, ...values), 4, true);
+  const cx = width / 2;
+  const cy = height / 2;
+  const radius = Math.min(radarRadius(labels, width), height / 2 - 26);
+  const ratio = (v: number) => Math.max(0, v) / (scale.max || 1);
+  const at = (axis: number, r: number) => radarPoint(cx, cy, radius, axis, count, r);
+  const polygon = (r: number) => labels.map((_, i) => at(i, r).map(n).join(",")).join(" ");
+  const parts: string[] = [];
+
+  scale.ticks.slice(1).forEach((tick) => {
+    parts.push(`<polygon points="${polygon(ratio(tick))}" fill="none" stroke="${inks.grid}" stroke-width="1"/>`);
+    const [, ty] = at(0, ratio(tick));
+    parts.push(`<text x="${n(cx + 4)}" y="${n(ty + FONT * 0.9)}" font-size="${FONT - 1}" fill="${inks.muted}">${escapeXml(formatNumber(tick))}</text>`);
+  });
+  labels.forEach((label, i) => {
+    const [x, y] = at(i, 1);
+    parts.push(`<line x1="${n(cx)}" y1="${n(cy)}" x2="${n(x)}" y2="${n(y)}" stroke="${inks.grid}" stroke-width="1"/>`);
+    // Names sit just past the rim, aligned away from the centre.
+    const [lx, ly] = radarPoint(cx, cy, radius + 10, i, count, 1);
+    const dx = lx - cx;
+    const anchor = Math.abs(dx) < radius * 0.2 ? "middle" : dx > 0 ? "start" : "end";
+    const dy = ly - cy;
+    const baseline = ly + (Math.abs(dy) < radius * 0.2 ? FONT * 0.35 : dy > 0 ? FONT : 0);
+    // Side names have the space beside the rim; names above and below have the width.
+    const room = anchor === "middle" ? width - 16 : anchor === "start" ? width - lx - 6 : lx - 6;
+    parts.push(`<text x="${n(lx)}" y="${n(baseline)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="${anchor}">${escapeXml(fitLabel(label, room))}</text>`);
+  });
+  for (const s of series) {
+    const vertices = labels.map((_, i) => at(i, ratio(s.values[i] ?? 0)));
+    parts.push(
+      `<polygon points="${vertices.map((v) => v.map(n).join(",")).join(" ")}" fill="${s.color}" fill-opacity="0.15" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`,
+    );
+    vertices.forEach(([x, y], i) => {
+      if (s.values[i] === null || s.values[i] === undefined) return;
+      parts.push(`<circle cx="${n(x)}" cy="${n(y)}" r="3.5" fill="${s.color}" stroke="${inks.surface}" stroke-width="1.5"/>`);
+    });
+  }
+  return {
+    body: parts.join(""),
+    hit(x, y) {
+      if (count === 0) return null;
+      // The pointer's angle from straight up, clockwise, to the nearest spoke.
+      const angle = (Math.atan2(x - cx, cy - y) + Math.PI * 2) % (Math.PI * 2);
+      const axis = Math.round(angle / ((Math.PI * 2) / count)) % count;
+      return {
+        title: labels[axis]!,
+        rows: series.map((s) => {
+          const v = s.values[axis];
+          return { color: s.color, name: s.name, value: v === null || v === undefined ? "—" : format(v) };
+        }),
+        anchorX: at(axis, 1)[0],
+        points: series.flatMap((s) => {
+          const v = s.values[axis];
+          if (v === null || v === undefined) return [];
+          const [px, py] = at(axis, ratio(v));
+          return [{ x: px, y: py, color: s.color }];
+        }),
       };
     },
   };

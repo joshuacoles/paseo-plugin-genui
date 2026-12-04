@@ -4,7 +4,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollView as RNScrollView } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { percentages, pieSlices } from "../../shared/logic/chartMath";
-import { barChart, barChartHeight, lineChart, luminance, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
+import { barChart, barChartHeight, lineChart, luminance, radarChart, radarChartHeight, scatterChart, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
 import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -180,6 +180,9 @@ export function Chart({ props }: { props: Props }) {
   if (chartType === "line") return <SvgLineChart labels={labels} series={series} unit={unit} stacked={stacked} area={stacked} />;
   if (chartType === "area") return <SvgLineChart labels={labels} series={series} unit={unit} area stacked={stacked} />;
   if (chartType === "bar") return <SvgBarChart labels={labels} series={series} unit={unit} stacked={stacked} />;
+  if (chartType === "scatter" || chartType === "radar") {
+    return <SvgPointChart kind={chartType} labels={labels} series={series} unit={unit} />;
+  }
 
   if (chartType === "pie" || chartType === "funnel") {
     const first = series[0]!;
@@ -579,6 +582,30 @@ function SvgBarChart({ labels, series, unit, stacked }: { labels: string[]; seri
       heightFor={heightFor}
       legend={<ChartLegend series={drawn} unit={unit} swatch="box" />}
       accessibilityLabel={`${stacked ? "Stacked bar" : "Bar"} chart of ${drawn.map((s) => s.name).join(", ")} across ${labels.length} categories`}
+    />
+  );
+}
+
+/** Scatter (the labels are the x values) and radar charts: one frame each, read out by nearest dot or spoke. */
+function SvgPointChart({ kind, labels, series, unit }: { kind: "scatter" | "radar"; labels: string[]; series: ParsedSeries[]; unit: string }) {
+  const { palette, inks } = useChartTheme();
+  const drawn = useMemo(() => colouredSeries(series, palette), [series, palette]);
+  const format = useCallback((v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v)), [unit]);
+  const build = useCallback(
+    (width: number, height: number) =>
+      (kind === "scatter" ? scatterChart : radarChart)({ labels, series: drawn, width, height, inks, format }),
+    [kind, labels, drawn, inks, format],
+  );
+  const heightFor = useCallback(
+    (width: number) => (kind === "radar" ? radarChartHeight(labels, width) : lineChartHeight(width)),
+    [kind, labels],
+  );
+  return (
+    <ChartFrame
+      build={build}
+      heightFor={heightFor}
+      legend={<ChartLegend series={drawn} unit={unit} swatch={kind === "scatter" ? "dot" : "box"} />}
+      accessibilityLabel={`${kind === "scatter" ? "Scatter" : "Radar"} chart of ${drawn.map((s) => s.name).join(", ")}`}
     />
   );
 }

@@ -12,6 +12,9 @@ import {
   lineChartLayout,
   luminance,
   nearestIndex,
+  radarChart,
+  radarChartHeight,
+  scatterChart,
   rectSvg,
   SERIES_LIGHT,
   shownLabels,
@@ -196,5 +199,45 @@ describe("bar charts", () => {
     expect(readout.title).toBe("Q2");
     expect(readout.rows.map((r) => r.value)).toEqual(["8", "-2", "6"]);
     expect(readout.band).toBeTruthy();
+  });
+});
+
+describe("scatter and radar", () => {
+  const two = [
+    { name: "API", values: [110, 140, 300], color: "#111111" },
+    { name: "Edge", values: [60, 75, null], color: "#222222" },
+  ];
+
+  it("places scatter dots by their numeric x, and reads out the nearest one within reach", () => {
+    const render = scatterChart({ labels: ["12", "25", "90"], series: two, width: 400, height: 200, inks, format: (v) => `${v} ms` });
+    expect(render.body.match(/<circle/g)).toHaveLength(5);
+    const dot = [...render.body.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+    const readout = render.hit(dot[0]![0] + 5, dot[0]![1] - 5)!;
+    expect(readout.title).toMatch(/^x = /);
+    expect(readout.rows).toHaveLength(1);
+    expect(render.hit(-500, -500)).toBeNull();
+    expect(findSvgIconProblem(squareSvg(render.body, 400))).toBeNull();
+  });
+
+  it("spaces non-numeric scatter labels as categories", () => {
+    const render = scatterChart({ labels: ["small", "medium", "large"], series: two, width: 400, height: 200, inks });
+    expect(render.body).toContain(">medium</text>");
+  });
+
+  it("reads out the radar spoke nearest the pointer's angle", () => {
+    const labels = ["Battery", "Display", "Performance", "Weight"];
+    const series = [{ name: "Air", values: [9, 8, 7, 9], color: "#111111" }];
+    const height = radarChartHeight(labels, 360);
+    const render = radarChart({ labels, series, width: 360, height, inks });
+    // Straight up is the first spoke; to the right of the centre, the second.
+    expect(render.hit(180, 10)!.title).toBe("Battery");
+    expect(render.hit(350, height / 2)!.title).toBe("Display");
+    expect(findSvgIconProblem(squareSvg(render.body, 360))).toBeNull();
+  });
+
+  it("doesn't cut a radar name above or below the circle", () => {
+    const labels = ["Battery life", "Display quality", "Performance", "Weight", "Ports", "Price"];
+    const render = radarChart({ labels, series: [{ name: "A", values: [1, 2, 3, 4, 5, 6], color: "#111111" }], width: 330, height: radarChartHeight(labels, 330), inks });
+    expect(render.body).toContain(">Battery life</text>");
   });
 });
