@@ -84,6 +84,15 @@ export function percentages(values: readonly number[]): number[] {
   return whole;
 }
 
+/** Which way a series went from its first value to its last, and by what share of the first (null from zero). */
+export function trendChange(values: readonly number[]): { direction: "up" | "down" | "flat"; percent: number | null } | null {
+  if (values.length < 2) return null;
+  const first = values[0]!;
+  const last = values[values.length - 1]!;
+  if (first === last) return { direction: "flat", percent: 0 };
+  return { direction: last > first ? "up" : "down", percent: first === 0 ? null : Math.round(Math.abs((last - first) / first) * 100) };
+}
+
 /** "Trend from 12 to 18, up 50%": what a sparkline shows, for screen readers. */
 export function trendLabel(values: readonly number[]): string {
   if (values.length < 2) return "No trend";

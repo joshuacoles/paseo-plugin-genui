@@ -1,4 +1,5 @@
 import { findSvgIconProblem } from "@getpaseo/plugin";
+import { trendChange } from "./chartMath";
 import { describe, expect, it } from "vitest";
 import {
   barChart,
@@ -268,5 +269,26 @@ describe("small charts and the sequential scale", () => {
     const ends = [...over.matchAll(/A[\d.]+ [\d.]+ 0 0 1 ([\d.]+ [\d.]+)"/g)].map((m) => m[1]);
     expect(ends[0]).toBe(ends[1]);
     expect(gaugeHeight(200)).toBe(122);
+  });
+});
+
+describe("units on the small charts", () => {
+  it("prints a gauge's value and both ends with its unit, shrinking a long value to fit", () => {
+    const format = (v: number) => `${v} ms`;
+    const body = gaugeBody({ value: 340, min: 200, max: 1000, width: 200, color: "#0aac23", inks, format });
+    expect(body).toContain(">340 ms</text>");
+    expect(body).toContain(">200 ms</text>");
+    expect(body).toContain(">1000 ms</text>");
+    const long = gaugeBody({ value: 12480, min: 0, max: 20000, width: 200, color: "#0aac23", inks, format: (v) => `${v} req/s` });
+    const size = (svg: string) => Number(/font-size="(\d+)" font-weight="700"/.exec(svg)![1]);
+    expect(size(long)).toBeLessThan(size(body));
+  });
+
+  it("says which way a sparkline went and by how much", () => {
+    expect(trendChange([3, 5, 16])).toEqual({ direction: "up", percent: 433 });
+    expect(trendChange([16, 4])).toEqual({ direction: "down", percent: 75 });
+    expect(trendChange([0, 4])).toEqual({ direction: "up", percent: null });
+    expect(trendChange([4, 4])).toEqual({ direction: "flat", percent: 0 });
+    expect(trendChange([4])).toBeNull();
   });
 });

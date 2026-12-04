@@ -535,7 +535,9 @@ function block(node: UiNode): string {
     case "Sparkline": {
       const values = list(props.values).filter(finite);
       if (values.length < 2) return values.map(String).join("");
-      return `${values[0]} → ${values[values.length - 1]} (min ${Math.min(...values)}, max ${Math.max(...values)})`;
+      const unit = inline(props.unit).trim();
+      const trend = `${values[0]} → ${values[values.length - 1]}${unit ? ` ${unit}` : ""} (min ${Math.min(...values)}, max ${Math.max(...values)})`;
+      return labelled(inline(props.label), trend);
     }
     case "Progress": {
       const value = Number(props.value);
@@ -789,7 +791,8 @@ function block(node: UiNode): string {
     case "Gauge": {
       const min = finite(props.min) ? props.min : 0;
       const max = finite(props.max) ? props.max : 100;
-      return labelled(inline(props.label), `**${inline(props.value)}** (${min}–${max})`);
+      const unit = inline(props.unit).trim();
+      return labelled(inline(props.label), `**${inline(props.value)}${unit ? ` ${unit}` : ""}** (${min}–${max}${unit ? ` ${unit}` : ""})`);
     }
     case "CalendarHeatmap":
       return calendarMarkdown(inline(props.label), props.days);

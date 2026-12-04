@@ -696,7 +696,7 @@ export function gaugeHeight(width: number): number {
 
 /**
  * A dial: a half-circle track, the value's share of it in `color`, the value in the text ink at
- * the centre and the ends' numbers under them.
+ * the centre and the ends' numbers under them, all three through `format` (with any unit).
  */
 export function gaugeBody(
   input: { value: number; min: number; max: number; width: number; color: string; inks: ChartInks; format?: Format },
@@ -711,12 +711,14 @@ export function gaugeBody(
   // The track in a faint muted ink: a theme's grid colour can sit almost on its card colour.
   const parts = [`<path d="${arcPath(cx, cy, radius, 0, 1)}" fill="none" stroke="${inks.muted}" stroke-opacity="0.22" stroke-width="${stroke}" stroke-linecap="round"/>`];
   if (ratio > 0) parts.push(`<path d="${arcPath(cx, cy, radius, 0, ratio)}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"/>`);
-  const big = Math.round(Math.min(30, width / 7));
-  parts.push(`<text x="${n(cx)}" y="${n(cy - 2)}" font-size="${big}" font-weight="700" fill="${inks.text}" text-anchor="middle">${escapeXml(format(value))}</text>`);
+  const valueText = format(value);
+  // A longer value (a unit, a big number) gets a smaller size so it stays inside the arc.
+  const big = Math.round(Math.min(30, width / 7, (radius * 1.5) / Math.max(1, valueText.length * 0.62)));
+  parts.push(`<text x="${n(cx)}" y="${n(cy - 2)}" font-size="${big}" font-weight="700" fill="${inks.text}" text-anchor="middle">${escapeXml(valueText)}</text>`);
   const under = cy + stroke / 2 + FONT + 4;
   // The ends' numbers line up with the track's outer edges, so they stay inside the box.
-  parts.push(`<text x="${n(cx - radius - stroke / 2)}" y="${n(under)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="start">${escapeXml(formatNumber(min))}</text>`);
-  parts.push(`<text x="${n(cx + radius + stroke / 2)}" y="${n(under)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(formatNumber(max))}</text>`);
+  parts.push(`<text x="${n(cx - radius - stroke / 2)}" y="${n(under)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="start">${escapeXml(format(min))}</text>`);
+  parts.push(`<text x="${n(cx + radius + stroke / 2)}" y="${n(under)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(format(max))}</text>`);
   return parts.join("");
 }
 

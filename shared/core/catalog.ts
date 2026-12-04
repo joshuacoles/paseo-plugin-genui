@@ -169,7 +169,7 @@ export const COMPONENTS = {
   },
   Sparkline: {
     group: "Data",
-    params: [{ name: "values", kind: "list" }, tone],
+    params: [{ name: "values", kind: "list" }, tone, label, { name: "unit", kind: "string", optional: true }],
   },
   Progress: {
     group: "Data",
@@ -178,6 +178,7 @@ export const COMPONENTS = {
       { name: "max", kind: "number", optional: true },
       label,
       tone,
+      { name: "unit", kind: "string", optional: true },
     ],
     summary: "% without max",
   },

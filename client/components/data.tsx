@@ -5,7 +5,7 @@ import { InlineMarkdown } from "../markdown";
 import React, { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollView as RNScrollView } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
-import { funnelStages, intensity, percentages, pieSlices, valueRange } from "../../shared/logic/chartMath";
+import { funnelStages, intensity, percentages, pieSlices, trendChange, trendLabel, valueRange } from "../../shared/logic/chartMath";
 import { barChart, barChartHeight, gaugeBody, gaugeHeight, inkOn, lineChart, luminance, radarChart, radarChartHeight, scatterChart, sequentialColor, sparklineBody, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
 import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
@@ -827,18 +827,35 @@ export function Sparkline({ props }: { props: Props }) {
     .map((v) => finiteNumber(v))
     .filter((v): v is number => v !== null);
   const t = tone(props.tone);
+  const label = optionalText(props.label);
+  const unit = optionalText(props.unit);
   // A trend is identity, not status: the first series colour unless a tone says otherwise.
   const color = t === "neutral" || t === "info" ? palette[0]! : toneColor(theme, t);
   if (values.length === 0) return null;
   const width = Math.round(Math.min(140, Math.max(64, values.length * 7)));
   const height = 26;
-  const first = values[0]!;
   const last = values[values.length - 1]!;
+  const change = trendChange(values);
+  const arrow = change === null ? "" : change.direction === "up" ? "↑" : change.direction === "down" ? "↓" : "→";
 
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }} accessibilityLabel={`Trend from ${formatNumber(first)} to ${formatNumber(last)}`}>
+    <View
+      style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", columnGap: 8, rowGap: 2 }}
+      accessible
+      accessibilityLabel={`${label ? `${label}: ` : ""}${trendLabel(values)}${unit ? ` ${unit}` : ""}`}
+    >
+      {label ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{label}</Text> : null}
       <SvgBox body={sparklineBody(values, width, height, color, inks.surface)} width={width} height={height} />
-      <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>{formatNumber(last)}</Text>
+      <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+        {formatNumber(last)}
+        {unit ? <Text style={{ fontWeight: "400", color: theme.colors.foregroundMuted }}> {unit}</Text> : null}
+      </Text>
+      {change !== null ? (
+        // The change in the muted ink: whether up is good depends on what is measured.
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
+          {arrow} {change.direction === "flat" ? "flat" : change.percent === null ? change.direction : `${formatNumber(change.percent)}%`}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -878,6 +895,8 @@ export function Gauge({ props }: { props: Props }) {
   const min = finiteNumber(props.min) ?? 0;
   const max = finiteNumber(props.max) ?? 100;
   const label = optionalText(props.label);
+  const unit = optionalText(props.unit);
+  const format = (v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v));
   const t = tone(props.tone);
   const color = toneColor(theme, t === "neutral" ? "info" : t);
   const [room, setRoom] = useState(0);
@@ -896,14 +915,14 @@ export function Gauge({ props }: { props: Props }) {
         gap: 6,
         alignItems: "center",
       }}
-      accessibilityLabel={`${label ?? "Gauge"}: ${formatNumber(value)} of ${formatNumber(min)} to ${formatNumber(max)}`}
+      accessibilityLabel={`${label ?? "Gauge"}: ${format(value)}, on a range of ${format(min)} to ${format(max)}`}
     >
       {label ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, alignSelf: "flex-start" }}>{label}</Text>
       ) : null}
       {width > 60 ? (
         <SvgBox
-          body={gaugeBody({ value, min, max, width, color, inks: { ...inks, surface: theme.colors.surface2 } })}
+          body={gaugeBody({ value, min, max, width, color, inks: { ...inks, surface: theme.colors.surface2 }, format })}
           width={width}
           height={gaugeHeight(width)}
         />
