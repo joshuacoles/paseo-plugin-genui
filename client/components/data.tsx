@@ -4,7 +4,7 @@ import React, { useCallback, useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollView as RNScrollView } from "react-native";
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { percentages, pieSlices } from "../../shared/logic/chartMath";
-import { lineChart, luminance, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
+import { barChart, barChartHeight, lineChart, luminance, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
 import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -179,6 +179,7 @@ export function Chart({ props }: { props: Props }) {
   const stacked = props.stacked === true;
   if (chartType === "line") return <SvgLineChart labels={labels} series={series} unit={unit} stacked={stacked} area={stacked} />;
   if (chartType === "area") return <SvgLineChart labels={labels} series={series} unit={unit} area stacked={stacked} />;
+  if (chartType === "bar") return <SvgBarChart labels={labels} series={series} unit={unit} stacked={stacked} />;
 
   if (chartType === "pie" || chartType === "funnel") {
     const first = series[0]!;
@@ -556,6 +557,29 @@ function ReadoutLayer({ readout, width, height }: { readout: Readout; width: num
         ))}
       </View>
     </>
+  );
+}
+
+/** Bar charts: columns, or horizontal bars when the category names don't fit; side by side or `stacked`. */
+function SvgBarChart({ labels, series, unit, stacked }: { labels: string[]; series: ParsedSeries[]; unit: string; stacked: boolean }) {
+  const { palette, inks } = useChartTheme();
+  const drawn = useMemo(() => colouredSeries(series, palette), [series, palette]);
+  const format = useCallback((v: number) => (unit ? `${formatNumber(v)} ${unit}` : formatNumber(v)), [unit]);
+  const build = useCallback(
+    (width: number, height: number) => barChart({ labels, series: drawn, width, height, inks, stacked, format }),
+    [labels, drawn, inks, stacked, format],
+  );
+  const heightFor = useCallback(
+    (width: number) => barChartHeight(labels, drawn.length, stacked, width),
+    [labels, drawn.length, stacked],
+  );
+  return (
+    <ChartFrame
+      build={build}
+      heightFor={heightFor}
+      legend={<ChartLegend series={drawn} unit={unit} swatch="box" />}
+      accessibilityLabel={`${stacked ? "Stacked bar" : "Bar"} chart of ${drawn.map((s) => s.name).join(", ")} across ${labels.length} categories`}
+    />
   );
 }
 

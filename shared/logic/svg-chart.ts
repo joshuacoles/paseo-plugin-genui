@@ -312,6 +312,191 @@ export function lineChartBody(input: LineChartInput): string {
   return lineChart(input).body;
 }
 
+// ── Bars ─────────────────────────────────────────────────────────────────────
+
+/** Bars run up from the x axis, or across from the y axis when the category names don't all fit below. */
+export type BarOrientation = "vertical" | "horizontal";
+
+/** Height of one category's row in a horizontal bar chart, by the number of series side by side. */
+function barRowHeight(seriesCount: number, stacked: boolean): number {
+  return stacked || seriesCount <= 1 ? 26 : Math.min(48, 10 * seriesCount + 12);
+}
+
+const BAR_LEFT_FALLBACK = 40;
+
+/**
+ * Vertical when every category name fits under its column at this width (with the room the value
+ * axis takes), horizontal otherwise.
+ */
+export function barOrientation(labels: readonly string[], width: number): BarOrientation {
+  if (labels.length === 0) return "vertical";
+  const plotWidth = width - BAR_LEFT_FALLBACK - 12;
+  const band = plotWidth / labels.length;
+  const widest = Math.max(...labels.map((label) => label.length)) * CHAR;
+  return widest + LABEL_GAP <= band ? "vertical" : "horizontal";
+}
+
+/** The height a bar chart wants at a width: the line chart's for columns, a row per category for bars. */
+export function barChartHeight(labels: readonly string[], seriesCount: number, stacked: boolean, width: number): number {
+  if (barOrientation(labels, width) === "vertical") return Math.round(Math.min(320, Math.max(200, width * 0.4)));
+  return labels.length * barRowHeight(seriesCount, stacked) + 30;
+}
+
+/**
+ * A bar, its far end (away from zero) rounded by up to 4px. `end` says which side is far: the
+ * bar's base stays square against the baseline.
+ */
+function roundedBar(x: number, y: number, w: number, h: number, end: "top" | "bottom" | "left" | "right" | null, fill: string): string {
+  if (w <= 0 || h <= 0) return "";
+  const r = end === null ? 0 : Math.min(4, (end === "top" || end === "bottom" ? w : h) / 2, end === "top" || end === "bottom" ? h : w);
+  if (r <= 0) return `<rect x="${n(x)}" y="${n(y)}" width="${n(w)}" height="${n(h)}" fill="${fill}"/>`;
+  const [x2, y2] = [x + w, y + h];
+  const d =
+    end === "top"
+      ? `M${n(x)} ${n(y2)}V${n(y + r)}Q${n(x)} ${n(y)} ${n(x + r)} ${n(y)}H${n(x2 - r)}Q${n(x2)} ${n(y)} ${n(x2)} ${n(y + r)}V${n(y2)}Z`
+      : end === "bottom"
+        ? `M${n(x)} ${n(y)}V${n(y2 - r)}Q${n(x)} ${n(y2)} ${n(x + r)} ${n(y2)}H${n(x2 - r)}Q${n(x2)} ${n(y2)} ${n(x2)} ${n(y2 - r)}V${n(y)}Z`
+        : end === "right"
+          ? `M${n(x)} ${n(y)}H${n(x2 - r)}Q${n(x2)} ${n(y)} ${n(x2)} ${n(y + r)}V${n(y2 - r)}Q${n(x2)} ${n(y2)} ${n(x2 - r)} ${n(y2)}H${n(x)}Z`
+          : `M${n(x2)} ${n(y)}H${n(x + r)}Q${n(x)} ${n(y)} ${n(x)} ${n(y + r)}V${n(y2 - r)}Q${n(x)} ${n(y2)} ${n(x + r)} ${n(y2)}H${n(x2)}Z`;
+  return `<path d="${d}" fill="${fill}"/>`;
+}
+
+/** A label cut to fit `room` px, with an ellipsis. */
+function fitLabel(label: string, room: number): string {
+  const chars = Math.max(1, Math.floor(room / CHAR));
+  return label.length <= chars ? label : `${label.slice(0, Math.max(1, chars - 1))}…`;
+}
+
+/**
+ * A bar chart: columns up from zero (negatives down) when the category names fit below them,
+ * horizontal bars otherwise. Series sit side by side 2px apart, or stack with `stacked`
+ * (positives up, negatives down, a 2px surface gap between pieces). Each bar's far end is rounded.
+ */
+export function barChart(
+  input: LineChartInput & { readonly stacked?: boolean; readonly format?: Format; readonly orientation?: BarOrientation },
+): ChartRender {
+  const { labels, series, width, height, inks } = input;
+  const format = input.format ?? defaultFormat;
+  const stacked = input.stacked === true;
+  const orientation = input.orientation ?? barOrientation(labels, width);
+  const vertical = orientation === "vertical";
+  const count = labels.length;
+  const stacks = stacked ? stackSeries(series.map((s) => labels.map((_, i) => s.values[i] ?? null))) : null;
+  const domain = stacks
+    ? stacks.flatMap((row) => row.flatMap((segment) => (segment ? [segment.from, segment.to] : [])))
+    : series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const scale = domain.length > 0 ? niceScale(Math.min(...domain), Math.max(...domain), 4, true) : niceScale(0, 1, 4, true);
+  const tickText = scale.ticks.map((tick) => formatNumber(tick));
+  const parts: string[] = [];
+
+  // The value axis runs up (vertical) or across (horizontal); categories take the other axis.
+  const labelRoom = vertical ? 0 : Math.min(width * 0.38, Math.max(...labels.map((l) => l.length)) * CHAR + 8);
+  const left = vertical ? Math.ceil(Math.max(...tickText.map((t) => t.length)) * CHAR) + 10 : labelRoom + 8;
+  const right = width - (vertical ? 12 : 16);
+  const top = 8;
+  const bottom = height - 22;
+  const span = scale.max - scale.min || 1;
+  const valueAt = (v: number) =>
+    vertical ? bottom - ((v - scale.min) / span) * (bottom - top) : left + ((v - scale.min) / span) * (right - left);
+  const zero = valueAt(0);
+  const bandSize = (vertical ? right - left : bottom - top) / Math.max(1, count);
+  const bandStart = (i: number) => (vertical ? left : top) + bandSize * i;
+  // Bars fill 70% of their band; side-by-side bars split it with 2px between.
+  const inner = bandSize * (stacked || series.length <= 1 ? 0.62 : 0.78);
+  const each = stacked ? inner : Math.max(1, (inner - 2 * (series.length - 1)) / Math.max(1, series.length));
+
+  // Value gridlines and their numbers; zero in the axis ink.
+  scale.ticks.forEach((tick, i) => {
+    const at = n(valueAt(tick));
+    const stroke = tick === 0 ? inks.axis : inks.grid;
+    if (vertical) {
+      parts.push(`<line x1="${left}" x2="${right}" y1="${at}" y2="${at}" stroke="${stroke}" stroke-width="1"/>`);
+      parts.push(`<text x="${left - 6}" y="${n(at + FONT * 0.35)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(tickText[i]!)}</text>`);
+    } else {
+      parts.push(`<line x1="${at}" x2="${at}" y1="${top}" y2="${n(bottom)}" stroke="${stroke}" stroke-width="1"/>`);
+      const anchor = i === 0 ? "start" : i === scale.ticks.length - 1 ? "end" : "middle";
+      parts.push(`<text x="${at}" y="${height - 6}" font-size="${FONT}" fill="${inks.muted}" text-anchor="${anchor}">${escapeXml(tickText[i]!)}</text>`);
+    }
+  });
+
+  // Category names: under the columns, or left of the bars.
+  if (vertical) {
+    const centres = labels.map((_, i) => bandStart(i) + bandSize / 2);
+    for (const i of shownLabels(labels, centres)) {
+      parts.push(`<text x="${n(centres[i]!)}" y="${height - 6}" font-size="${FONT}" fill="${inks.muted}" text-anchor="middle">${escapeXml(labels[i]!)}</text>`);
+    }
+  } else {
+    labels.forEach((label, i) => {
+      const cy = bandStart(i) + bandSize / 2;
+      parts.push(`<text x="${n(labelRoom)}" y="${n(cy + FONT * 0.35)}" font-size="${FONT}" fill="${inks.muted}" text-anchor="end">${escapeXml(fitLabel(label, labelRoom))}</text>`);
+    });
+  }
+
+  // The bars. `from`/`to` are data values; the far end (away from zero) is rounded.
+  const bar = (i: number, slot: number, from: number, to: number, roundEnd: boolean, gapStart: boolean, gapEnd: boolean, color: string) => {
+    const offset = (bandSize - inner) / 2 + slot * (each + 2);
+    let a = valueAt(from);
+    let b = valueAt(to);
+    const up = to >= from;
+    // A 2px surface gap where stacked pieces meet: each side gives 1px.
+    const inset = (gap: boolean) => (gap ? 1 : 0);
+    if (vertical) {
+      // In screen space, up means smaller y.
+      [a, b] = up ? [a - inset(gapStart), b + inset(gapEnd)] : [a + inset(gapStart), b - inset(gapEnd)];
+      const y = Math.min(a, b);
+      return roundedBar(bandStart(i) + offset, y, each, Math.abs(b - a), roundEnd ? (up ? "top" : "bottom") : null, color);
+    }
+    [a, b] = up ? [a + inset(gapStart), b - inset(gapEnd)] : [a - inset(gapStart), b + inset(gapEnd)];
+    return roundedBar(Math.min(a, b), bandStart(i) + offset, Math.abs(b - a), each, roundEnd ? (up ? "right" : "left") : null, color);
+  };
+  series.forEach((s, si) => {
+    labels.forEach((_, i) => {
+      if (stacks) {
+        const segment = stacks[si]![i];
+        if (!segment || segment.from === segment.to) return;
+        parts.push(bar(i, 0, segment.from, segment.to, segment.outer, segment.from !== 0, !segment.outer, s.color));
+      } else {
+        const v = s.values[i];
+        if (v === null || v === undefined || v === 0) return;
+        parts.push(bar(i, si, 0, v, true, false, false, s.color));
+      }
+    });
+  });
+  // The baseline at zero, over the bars' square ends.
+  parts.push(
+    vertical
+      ? `<line x1="${left}" x2="${right}" y1="${n(zero)}" y2="${n(zero)}" stroke="${inks.axis}" stroke-width="1"/>`
+      : `<line x1="${n(zero)}" x2="${n(zero)}" y1="${top}" y2="${n(bottom)}" stroke="${inks.axis}" stroke-width="1"/>`,
+  );
+
+  return {
+    body: parts.join(""),
+    hit(x, y) {
+      if (count === 0) return null;
+      const along = vertical ? x : y;
+      const i = Math.min(count - 1, Math.max(0, Math.floor((along - (vertical ? left : top)) / bandSize)));
+      const rows: ReadoutRow[] = series.map((s) => {
+        const v = s.values[i];
+        return { color: s.color, name: s.name, value: v === null || v === undefined ? "—" : format(v) };
+      });
+      if (stacked && series.length > 1) {
+        rows.push({ color: "", name: "Total", value: format(series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0)) });
+      }
+      const start = bandStart(i);
+      return {
+        title: labels[i] ?? "",
+        rows,
+        anchorX: vertical ? start + bandSize / 2 : Math.min(right, Math.max(left, x)),
+        band: vertical
+          ? { x: start, y: top, width: bandSize, height: bottom - top }
+          : { x: left, y: start, width: right - left, height: bandSize },
+        points: [],
+      };
+    },
+  };
+}
+
 /** `body` (drawn in a width × height box) as an SVG of exactly that size, for the web's DOM. */
 export function rectSvg(body: string, width: number, height: number): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${n(width)}" height="${n(height)}" viewBox="0 0 ${n(width)} ${n(height)}" font-family="-apple-system, system-ui, Roboto, sans-serif">${body}</svg>`;

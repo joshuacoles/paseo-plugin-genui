@@ -1,6 +1,9 @@
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { describe, expect, it } from "vitest";
 import {
+  barChart,
+  barChartHeight,
+  barOrientation,
   escapeXml,
   labelAnchor,
   labelExtent,
@@ -160,5 +163,38 @@ describe("area and stacked area", () => {
     expect(render.body).toContain('fill-opacity="0.18"');
     expect(render.body).toContain('stroke="#111111"');
     expect(findSvgIconProblem(squareSvg(render.body, 300))).toBeNull();
+  });
+});
+
+describe("bar charts", () => {
+  const q = ["Q1", "Q2", "Q3"];
+  const one = (values: (number | null)[]) => [{ name: "A", values, color: "#111111" }];
+
+  it("draws a negative column below the zero line, and rounds only its far end", () => {
+    const render = barChart({ labels: q, series: one([5, -5, 0]), width: 300, height: 200, inks, orientation: "vertical" });
+    const bars = [...render.body.matchAll(/<path d="M([\d.]+) ([\d.]+)V([\d.]+)/g)].map((m) => ({ y1: Number(m[2]), y2: Number(m[3]) }));
+    expect(bars).toHaveLength(2); // the zero value draws nothing
+    const zeroY = Number(/<line x1="[\d.]+" x2="[\d.]+" y1="([\d.]+)" y2="\1" stroke="#c2c2c2"/.exec(render.body.split("<path")[0]!)![1]);
+    expect(bars[0]!.y1).toBeCloseTo(zeroY, 0); // positive: base on zero, rounded top above it
+    expect(bars[1]!.y1).toBeCloseTo(zeroY, 0); // negative: base on zero, rounded bottom below it
+    expect(bars[1]!.y2).toBeGreaterThan(zeroY);
+    expect(findSvgIconProblem(squareSvg(render.body, 300))).toBeNull();
+  });
+
+  it("turns horizontal when the category names don't fit under columns", () => {
+    expect(barOrientation(["Q1", "Q2", "Q3"], 360)).toBe("vertical");
+    expect(barOrientation(["Visited pricing page", "Started a trial", "Activated workspace", "Paid"], 360)).toBe("horizontal");
+    expect(barChartHeight(["a long category name", "another long one"], 1, false, 200)).toBe(2 * 26 + 30);
+  });
+
+  it("reads out the category under the pointer with a band, and a total when stacked", () => {
+    const series = [
+      { name: "Web", values: [5, 8, 6], color: "#111111" },
+      { name: "Mobile", values: [3, -2, null], color: "#222222" },
+    ];
+    const readout = barChart({ labels: q, series, width: 300, height: 200, inks, stacked: true, orientation: "vertical" }).hit(150, 50)!;
+    expect(readout.title).toBe("Q2");
+    expect(readout.rows.map((r) => r.value)).toEqual(["8", "-2", "6"]);
+    expect(readout.band).toBeTruthy();
   });
 });
