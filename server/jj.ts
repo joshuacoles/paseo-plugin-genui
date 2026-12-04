@@ -3,6 +3,7 @@
 // detached, and revisions are revsets.
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
+import { readUntracked } from "./untracked";
 import { promisify } from "node:util";
 import {
   matchesPathFilter,
@@ -38,12 +39,13 @@ async function run(command: string, cwd: string, args: readonly string[]): Promi
 }
 
 /**
- * jj without colour or a pager. `snapshot: false` reads the repository as last
- * recorded, without recording the working copy first; reads that show the
- * working copy's files need the snapshot.
+ * jj without colour or a pager, reading the repository as last recorded. It
+ * never snapshots: that would record an agent's half-made edits as a new
+ * operation under it. The working copy's files are read from disk instead
+ * (diskDiff), as paseo-jj does.
  */
-export function runJj(cwd: string, args: readonly string[], snapshot = false): Promise<Run> {
-  return run("jj", cwd, ["--no-pager", "--color=never", ...(snapshot ? [] : ["--ignore-working-copy"]), ...args]);
+export function runJj(cwd: string, args: readonly string[]): Promise<Run> {
+  return run("jj", cwd, ["--no-pager", "--color=never", "--ignore-working-copy", ...args]);
 }
 
 const jjRootCache = new Map<string, { at: number; root: Promise<string | null> }>();
@@ -208,23 +210,89 @@ export function parseLog(stdout: string, fromFields = commitFromFields): CommitI
   return commits;
 }
 
+/** git diff flags that pin the output whatever the user's git config says (as paseo-jj sets them). */
+const GIT_DIFF_FORMAT = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-M"];
+
+/**
+ * From `from` to the files on disk, new files included (jj adds those on its next snapshot); null
+ * when git can't read the workspace, as in a jj workspace without a git worktree.
+ */
+async function diskDiff(cwd: string, from: string): Promise<{ files: ChangedFile[]; patches: FilePatch[]; truncated: boolean } | null> {
+  const [tracked, untracked] = await Promise.all([
+    run("git", cwd, ["-c", "core.quotePath=false", "diff", ...GIT_DIFF_FORMAT, from, "--"]),
+    readUntracked(cwd),
+  ]);
+  if (!tracked.ok) return null;
+  const parsed = parseGitDiff(tracked.stdout);
+  // To jj they are simply new files in the working copy.
+  const added = untracked.files.map((file) => ({ ...file, untracked: false }));
+  const files = [...parsed.files, ...added].sort((a, b) => a.path.localeCompare(b.path));
+  return { files, patches: [...parsed.patches, ...untracked.patches], truncated: untracked.truncated };
+}
+
+/**
+ * Where a revset's single commit stands: whether it is this workspace's working copy, whether it
+ * has a conflict, and its parents. Null unless the revset is exactly one commit.
+ */
+async function commitState(cwd: string, rev: string): Promise<{ current: boolean; conflict: boolean; parents: string[] } | null> {
+  const info = await runJj(cwd, [
+    "log", "-r", rev, "-n", "2", "--no-graph",
+    "-T", 'json(current_working_copy) ++ " " ++ json(conflict) ++ " " ++ parents.map(|p| p.commit_id()).join(",") ++ "\n"',
+  ]);
+  if (!info.ok) return null;
+  const lines = info.stdout.split("\n").filter((line) => line.trim() !== "");
+  if (lines.length !== 1) return null;
+  const [current, conflict, parents = ""] = lines[0]!.trim().split(" ");
+  return { current: current === "true", conflict: conflict === "true", parents: parents.split(",").filter(Boolean) };
+}
+
+/** The commit id a revset names, when it names exactly one. */
+async function commitId(cwd: string, rev: string): Promise<string | null> {
+  const result = await runJj(cwd, ["log", "-r", rev, "-n", "2", "--no-graph", "-T", 'commit_id ++ "\n"']);
+  if (!result.ok) return null;
+  const ids = result.stdout.split("\n").filter((id) => id.trim() !== "");
+  return ids.length === 1 ? ids[0]!.trim() : null;
+}
+
+/**
+ * The diff a target shows. The working copy comes from disk, so it follows edits jj hasn't
+ * recorded: `@` (or any revset naming it) against its parent, and the branch from where it forked
+ * from trunk(). A conflicted or merge working copy, and every other revision, is jj's recorded diff.
+ */
+async function targetDiff(
+  cwd: string,
+  target: ChangesTarget,
+): Promise<{ ok: true; files: ChangedFile[]; patches: FilePatch[]; truncated: boolean; live: boolean } | ProjectFailure> {
+  const jjDiff = async (args: string[]) => {
+    const diff = await runJj(cwd, [...args, "--git"]);
+    if (!diff.ok) return jjFailure(diff);
+    return { ok: true as const, ...parseGitDiff(diff.stdout), truncated: false, live: false };
+  };
+  if (target.kind === "branch") {
+    const [wc, fork] = await Promise.all([commitState(cwd, "@"), commitId(cwd, "fork_point(trunk() | @)")]);
+    if (wc !== null && !wc.conflict && fork !== null) {
+      const disk = await diskDiff(cwd, fork);
+      if (disk !== null) return { ok: true, ...disk, live: true };
+    }
+    return jjDiff(["diff", "--from", "fork_point(trunk() | @)", "--to", "@"]);
+  }
+  const rev = target.kind === "uncommitted" ? "@" : target.kind === "commit" ? target.sha : target.rev;
+  const state = await commitState(cwd, rev);
+  if (state !== null && state.current && !state.conflict && state.parents.length === 1) {
+    const disk = await diskDiff(cwd, state.parents[0]!);
+    if (disk !== null) return { ok: true, ...disk, live: true };
+  }
+  return jjDiff(["diff", "-r", rev]);
+}
+
 export async function readJjChanges(
   cwd: string,
   target: ChangesTarget,
   filter: readonly string[] | null,
 ): Promise<ChangesResult> {
-  let args: string[];
   let scope: ChangesScope;
-  if (target.kind === "branch") {
-    args = ["diff", "--from", "fork_point(trunk() | @)", "--to", "@"];
-  } else if (target.kind === "uncommitted") {
-    args = ["diff", "-r", "@"];
-  } else {
-    args = ["diff", "-r", target.kind === "commit" ? target.sha : target.rev];
-  }
-  // Diffs read the working copy, so jj records it first.
-  const diff = await runJj(cwd, [...args, "--git"], true);
-  if (!diff.ok) return jjFailure(diff);
+  const diff = await targetDiff(cwd, target);
+  if (!diff.ok) return diff;
 
   if (target.kind === "branch") {
     const [base, bookmarks, head] = await Promise.all([trunkName(cwd), jjBranchBookmarks(cwd), runJj(cwd, ["log", "-r", "@", "--no-graph", "-T", "change_id.short(8)"])]);
@@ -241,7 +309,7 @@ export async function readJjChanges(
     scope = { kind: "rev", rev, vcs: "jj", description: entries.length === 1 ? entries[0]!.trim() : null };
   }
 
-  const parsed = parseGitDiff(diff.stdout);
+  const parsed = diff;
   const files = parsed.files.filter(
     (f) => matchesPathFilter(f.path, filter) || (f.previousPath !== null && matchesPathFilter(f.previousPath, filter)),
   );
@@ -251,7 +319,7 @@ export async function readJjChanges(
     files,
     totalFiles: parsed.files.length,
     filter,
-    listTruncated: false,
+    listTruncated: diff.truncated,
     patches: parsed.patches.filter((p) => files.some((f) => f.path === p.path)),
     livePatches: true,
     takenAt: Date.now(),
@@ -264,7 +332,7 @@ export async function readJjCommits(cwd: string, revs: string | null, graph: boo
   const log = await runJj(cwd, [
     "log", "-r", revset, "-n", String(MAX_COMMITS + 1), "--no-graph",
     "-T", LOG_TEMPLATE,
-  ], true);
+  ]);
   if (!log.ok) return jjFailure(log);
   const commits = parseLog(log.stdout);
   const kept = commits.slice(0, MAX_COMMITS);

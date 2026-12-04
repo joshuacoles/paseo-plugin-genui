@@ -106,6 +106,34 @@ describe.skipIf(!hasJj)("jj workspaces", () => {
     expect(changes.scope.kind === "rev" && changes.scope.description).toMatch(/ one$/);
   });
 
+  it("reads the working copy from disk without recording it", async () => {
+    const dir = jjRepo();
+    const ops = () => jj(dir, "--ignore-working-copy", "op", "log", "--no-graph", "-T", '"x"').length;
+    const before = ops();
+    // Edits jj hasn't recorded: f1 changed, f2 (from jjRepo) and f4 new.
+    writeFileSync(join(dir, "f1"), "one\nmore\n");
+    writeFileSync(join(dir, "f4"), "four\n");
+    const { paseo, agentId } = paseoAt(dir);
+    const wc = await readProjectChanges(paseo, agentId, "uncommitted", null);
+    if (!wc.ok) throw new Error(wc.message);
+    expect(wc.files.map((f) => [f.path, f.kind, f.additions, f.untracked])).toEqual([
+      ["f1", "modified", 1, false],
+      ["f2", "added", 1, false],
+      ["f4", "added", 1, false],
+    ]);
+    const branch = await readProjectChanges(paseo, agentId, null, null);
+    expect(branch.ok && branch.files.map((f) => [f.path, f.kind])).toEqual([
+      ["f1", "added"],
+      ["f2", "added"],
+      ["f4", "added"],
+    ]);
+    // A change other than @ is jj's recorded diff.
+    const parent = await readProjectChanges(paseo, agentId, "@-", null);
+    expect(parent.ok && parent.files.map((f) => f.path)).toEqual(["f1"]);
+    await readProjectCommits(paseo, agentId, null, true);
+    expect(ops()).toBe(before);
+  });
+
   it("says what jj said about a revset that doesn't resolve", async () => {
     const dir = jjRepo();
     const { paseo, agentId } = paseoAt(dir);
