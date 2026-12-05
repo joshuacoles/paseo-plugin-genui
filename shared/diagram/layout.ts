@@ -219,8 +219,8 @@ export function layoutFlowchart(chart: Flowchart): FlowLayout {
   const longEdges = chart.edges.filter(spans);
   const laneBand = longEdges.length * LANE_GAP + (longEdges.length > 0 ? LANE_GAP : 0);
 
-  const contentBreadth = across ? widestRow : totalDepth;
-  const lanes = new Map(longEdges.map((edge, index) => [edge, contentBreadth + LANE_GAP * (index + 1)]));
+  // Lanes sit past the widest row, across the flow: right of a vertical chart, below a horizontal one.
+  const lanes = new Map(longEdges.map((edge, index) => [edge, widestRow + LANE_GAP * (index + 1)]));
 
   const edges = chart.edges.map((edge) =>
     route(edge, finals.get(edge.from), finals.get(edge.to), across, lanes.get(edge)),
@@ -297,45 +297,50 @@ function routeThroughLane(
   across: boolean,
   lane: number,
 ): LaidOutEdge {
+  // BT and RL charts flow the other way: leave from the source's far side and enter the target's near one.
   if (across) {
-    const startX = from.x + from.width;
-    const endX = to.x;
+    const forward = to.x >= from.x;
+    const step = forward ? LANE_GAP / 2 : -LANE_GAP / 2;
+    const startX = forward ? from.x + from.width : from.x;
+    const endX = forward ? to.x : to.x + to.width;
     const startY = from.y + from.height / 2;
     const endY = to.y + to.height / 2;
-    const outX = startX + LANE_GAP / 2;
-    const inX = endX - LANE_GAP / 2;
+    const outX = startX + step;
+    const inX = endX - step;
 
     return {
       ...edge,
       segments: [
-        span(startX, startY, outX - startX, LINE),
+        span(Math.min(startX, outX), startY, Math.abs(outX - startX), LINE),
         span(outX - LINE / 2, Math.min(startY, lane), LINE, Math.abs(lane - startY)),
         span(Math.min(outX, inX), lane, Math.abs(inX - outX), LINE),
         span(inX - LINE / 2, Math.min(endY, lane), LINE, Math.abs(lane - endY)),
-        span(inX, endY, endX - inX, LINE),
+        span(Math.min(inX, endX), endY, Math.abs(endX - inX), LINE),
       ],
-      arrowAt: edge.arrow ? { x: endX, y: endY, direction: "right" } : null,
+      arrowAt: edge.arrow ? { x: endX, y: endY, direction: forward ? "right" : "left" } : null,
       labelAt: { x: (outX + inX) / 2, y: lane },
     };
   }
 
-  const startY = from.y + from.height;
-  const endY = to.y;
+  const forward = to.y >= from.y;
+  const step = forward ? LANE_GAP / 2 : -LANE_GAP / 2;
+  const startY = forward ? from.y + from.height : from.y;
+  const endY = forward ? to.y : to.y + to.height;
   const startX = from.x + from.width / 2;
   const endX = to.x + to.width / 2;
-  const outY = startY + LANE_GAP / 2;
-  const inY = endY - LANE_GAP / 2;
+  const outY = startY + step;
+  const inY = endY - step;
 
   return {
     ...edge,
     segments: [
-      span(startX - LINE / 2, startY, LINE, outY - startY),
+      span(startX - LINE / 2, Math.min(startY, outY), LINE, Math.abs(outY - startY)),
       span(Math.min(startX, lane), outY, Math.abs(lane - startX), LINE),
       span(lane - LINE / 2, Math.min(outY, inY), LINE, Math.abs(inY - outY)),
       span(Math.min(lane, endX), inY, Math.abs(endX - lane), LINE),
-      span(endX - LINE / 2, inY, LINE, endY - inY),
+      span(endX - LINE / 2, Math.min(inY, endY), LINE, Math.abs(endY - inY)),
     ],
-    arrowAt: edge.arrow ? { x: endX, y: endY, direction: "down" } : null,
+    arrowAt: edge.arrow ? { x: endX, y: endY, direction: forward ? "down" : "up" } : null,
     labelAt: { x: lane, y: (outY + inY) / 2 },
   };
 }
