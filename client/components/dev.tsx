@@ -770,9 +770,20 @@ export function Dependencies({ props }: { props: Props }) {
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { report } = parsed;
   const groups = groupOutdated(report.outdated);
+  // A clean report is news too: say what was checked and that nothing needs doing.
+  const allClear = [
+    report.auditSource !== null && report.vulnerable.length === 0 ? "No known vulnerabilities" : null,
+    report.source !== null && report.outdated.length === 0 ? "Everything is up to date" : null,
+  ].filter((line): line is string => line !== null);
 
   return (
     <View style={{ gap: 10 }}>
+      {allClear.map((line) => (
+        <View key={line} style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Icon name="CircleCheck" size={14} color={theme.colors.statusSuccess} />
+          <Text style={{ color: theme.colors.foreground, fontSize: 12.5 }}>{line}</Text>
+        </View>
+      ))}
       {report.vulnerable.length > 0 ? (
         <View style={{ gap: 6 }}>
           <Text style={{ color: theme.colors.statusDanger, fontSize: 12.5, fontWeight: "600" }}>
@@ -836,7 +847,7 @@ export function Dependencies({ props }: { props: Props }) {
                   {pkg.name}
                 </Text>
                 <Text style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12 }}>
-                  {pkg.current} → <Text style={{ color: theme.colors.accent }}>{pkg.latest}</Text>
+                  {pkg.current ?? "not installed"} → <Text style={{ color: theme.colors.accent }}>{pkg.latest}</Text>
                 </Text>
               </View>
             ))}
