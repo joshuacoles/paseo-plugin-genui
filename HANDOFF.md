@@ -1,4 +1,4 @@
-# Handoff: genui fork work, 2026-12-04
+# Handoff: genui fork work, 2026-12-05
 
 Where the `joshuacoles` customisation of paseo-plugin-genui stands, and what to pick up next.
 
@@ -13,7 +13,7 @@ Where the `joshuacoles` customisation of paseo-plugin-genui stands, and what to 
 
 ## State of the branch
 
-`joshuacoles` is 24 commits ahead of upstream main. The fork (`origin/joshuacoles`) has everything up to `293b2f6`. **Not pushed:** `a109ba1` (file references) and this handoff.
+`joshuacoles` is 50 commits ahead of upstream main (counting this handoff), and the fork (`origin/joshuacoles`) has all of it.
 
 | Area | Commits | State |
 |---|---|---|
@@ -22,29 +22,31 @@ Where the `joshuacoles` customisation of paseo-plugin-genui stands, and what to 
 | Changes / Commits / PullRequest: uncommitted work, no demo data, untracked files, upstream base, gh errors, full PR card, tests | `6e4a47e` | Done |
 | jj workspaces and detached HEAD: revsets, change IDs, PR by bookmark, never snapshots (`@` read from disk), "unrecorded edits", graph drawn with paseo-jj's lane layout and canvas | `d787383` `2fdca45` `9d5fceb` `6e83f9f` | Done; tried on the auction repo, read-only |
 | Charts on SVG: line, area, stacked, bar (signed, horizontal for long names), scatter, radar, funnel, heatmap, sparkline, gauge, table view, palette; tables sort and align | `412e7e2` … `293b2f6` | Done, checked on laptop and iPhone |
-| File references through Paseo's own file viewer | `a109ba1` | **Shipped, but needs the daemon on 0.19 (see below)** |
+| File references through Paseo's own file viewer, inside and outside the workspace, at their line | `a109ba1` `4efe9b2` | Done, checked on laptop and iPhone (needs app and daemon on 0.19) |
+| Built against plugin SDK 0.19.1; `requirements.paseo >= 0.19.0`; pre-0.19 fallback removed | `f6e274e` `c538837` | Done |
+| Review of the remaining components: 52 findings fixed in 19 tickets (see below) | `fc7d20c` … `9e2940b` | Done, checked on iPhone |
+| Syntax colouring in Code and Snippet; Steps alignment; Map tile loading | `18e5f54` | Done, checked on iPhone |
 | Ship script | `1996003` | Done |
 
-## Pick up here: file references
+## File references
 
-What was built (`a109ba1`):
+A `File` chip, and every other file location (Findings, stack frames, Acceptance evidence), opens Paseo's file viewer the way chat links do: `client.workspaceLayout(workspaceId).open({ panelId: "paseo/file", params: { path, lineStart } })`, or `paseo/files` with `reveal` for a folder (`TimelineBlockItem.openFile` in `client/live-ui.tsx`). The daemon resolves the written path first (`genui.resolve_file`, `resolveFileTarget` in `server/data-source.ts`): relative to the workspace root, `$BB_THREAD_STORAGE/…`, `~/…` or absolute; relative inside the workspace, absolute outside, as Paseo expects.
 
-- **Opening.** A `File` chip, and every other file location (Findings, stack frames), opens Paseo's file viewer the way chat links do: `client.workspaceLayout(workspaceId).open({ panelId: "paseo/file", params: { path, lineStart } })`, or `paseo/files` with `reveal` for a folder. The opener is built in `index.client.tsx` (feature-detected) and used in `TimelineBlockItem.openFile` (`client/live-ui.tsx`).
-- **Path resolution.** The daemon resolves the written path first: new RPC `genui.resolve_file`, implemented by `resolveFileTarget` in `server/data-source.ts`. It handles paths relative to the workspace root, `$BB_THREAD_STORAGE/…`, `~/…` and absolute paths. Inside the workspace it returns the path relative to the root; outside, absolute. This is Paseo's convention (`packages/app/src/assistant-file-links/path-open.ts`). It also reports file, directory or missing.
-- **The chip** is a `Pressable` now, not an `<a href>`. The raw href is what blanked the app on click.
-- A missing file shows a "doesn't exist" toast.
+The "needs 0.19" popup after upgrading was not a version problem: a fresh agent handle on the daemon has no snapshot until `refresh()`, so the workspace ID read as null (`resolveAgentPlace` now refreshes and caches).
 
-**Status:** the user found it needs the **daemon** on 0.19 as well, not only the app. Not diagnosed further.
+## Component review (2026-12-05)
 
-**Next steps:**
+Four parallel reviews of the components not looked at before found 52 defects. They were filed as tk tickets under epic `ppg-68e3b` (`TICKETS_DIR=~/.tickets`, run tk from the primary checkout so IDs get the `ppg-` prefix), all closed, each shipped on its own commit. The themes:
 
-1. Upgrade the daemon to 0.19.x once the other agents are done, then reload the plugin.
-2. Re-run the test card from the last reply. It covers files inside the worktree (relative and absolute, with lines), outside it (main checkout, `~/src/paseo-jj`, `~/.claude/…`), `$BB_THREAD_STORAGE`, `/tmp`, a folder and a missing file. Check on the laptop and the iPhone; the phone should open a sheet.
-3. Things to watch:
-   - files outside the workspace (whether `paseo/file` reads them);
-   - `lineStart` being honoured;
-   - the toast when the app is on 0.19 but the daemon on 0.18. Today a 0.18 daemon probably makes `open()` throw or do nothing; if so, say "needs Paseo 0.19 on the server" in the toast.
-4. Done: the devDependency is on `@getpaseo/plugin` 0.19.1 and the casts are gone. `requirements.paseo` is now `>=0.19.0` and the pre-0.19 fallback is gone.
+- **State seeded from a streaming reply** (`da19c0a`): a block stays mounted while its reply streams, so state read once took the half-written spec's value. `usePersistedState` and the new `useSeededState` (`client/runtime.ts`) follow their starting value until the user changes it. Prefer them to `useState(propsDerived)` in components.
+- **iOS two-label rows** (`049ae99`): React Native doesn't shrink text by default; the first label in a `space-between` row needs `flexShrink: 1`.
+- **Lists cut short** (`761b479`): `MoreRow` (`client/node-renderer.tsx`) is the shared "Show N more" row; Tests puts failures first, Coverage the worst files.
+- **Cards that dropped what their parsers computed**: Provenance verdict, Acceptance proof, Roadmap/Status lateness, StackTrace causes, Decision issues, Plan risk.
+- **Inputs**: Slider measures its track; Form sends what fields show (`shared/core/form.ts`), once, and only its own submit marks it Submitted; queued entries survive a send; EditableTable cells are controlled.
+- **Media**: Map measures its width, draws routes, keeps pin numbers, and loads tiles two at a time with retries (an error shows in the map's corner if tiles still fail); Hotspots draws pins on the picture (`containRect`); Diagram details work in full screen and on sequence participants.
+- **Syntax colouring** (`18e5f54`): `shared/logic/highlight.ts` is a dependency-free tokenizer (genui ships its sources without runtime dependencies) for JS/TS, Python, Ruby, Rust, Go, shell, SQL, the C family, JSON, YAML/TOML and CSS, with GitHub's light and dark colours.
+
+There are still no component tests in this repo: renderer changes are checked by `tsc` and on a device; logic pulled into `shared/` has unit tests.
 
 ## Parked work
 
@@ -61,7 +63,8 @@ What was built (`a109ba1`):
   - on the web, charts are DOM SVG; on phones, SVG through the plugin `Icon` in a clipped square (`squareSvg`);
   - interactive phone charts could later move to PR #11943 (`HtmlFrame`) or #4749 (`SvgXml`) if either lands.
 - **Inline UI blocks**: the compiler rejects `Chart` series given as `{values, tone}` objects, although the renderer and catalog support them. Worth aligning.
-- **Not yet reviewed**: Threads, Environments, Timeline, Calendar, Steps and the other content components.
+- **Not built**: Compare's wipe/blink/pixel diff and Transcript's word-seeking were promised by the catalog but never existed; the catalog now describes side-by-side images and per-track WER. Environments shows no changes or PR.
+- **The Map's tile failure on the phone** was fixed by restructuring the loader, but the root cause was never seen directly; if tiles go missing again, the map now prints the error.
 - **No upstream PR** has been opened for any of this.
 
 ## Verifying charts without a device
@@ -77,4 +80,4 @@ Rebuild them if needed: an `npx tsx` script that calls the chart functions, plus
 
 ## Memory
 
-Claude's project memory (`~/.claude/projects/-home-apps-checkouts-paseo-plugin-genui/memory/`) records the ship-only-when-green rule and this fork setup.
+Claude's project memory (`~/.claude/projects/-home-apps-checkouts-paseo-plugin-genui/memory/`) records the ship-only-when-green rule, this fork setup and the tk `ppg-` prefix.
