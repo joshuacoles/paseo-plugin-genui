@@ -386,8 +386,14 @@ export function Plan({ props }: { props: Props }) {
                 <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600", flex: 1 }}>
                   {hasOwnNumber(shown.title) ? shown.title : `${idx + 1}. ${shown.title}`}
                 </Text>
-                {step.estimate ? (
+                {step.estimate || step.risk ? (
                   <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+                    {step.risk ? (
+                      <Text style={{ color: step.risk === "low" ? theme.colors.foregroundMuted : step.risk === "medium" ? theme.colors.statusWarning : theme.colors.statusDanger }}>
+                        {step.risk} risk
+                      </Text>
+                    ) : null}
+                    {step.risk && step.estimate ? " · " : ""}
                     {step.estimate}
                   </Text>
                 ) : null}
@@ -627,6 +633,14 @@ export function Estimate({ props }: { props: Props }) {
           </Text>
         </View>
       </View>
+      {estimates.some((est) => est.error) ? (
+        <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>
+          {(() => {
+            const left = estimates.filter((est) => est.error).length;
+            return `${left} ${left === 1 ? "task is" : "tasks are"} left out of the totals: see below`;
+          })()}
+        </Text>
+      ) : null}
       <View
         style={{
           borderRadius: 8,
@@ -781,8 +795,8 @@ export function Roadmap({ props }: { props: Props }) {
                   <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>
                     {item.title}
                   </Text>
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
-                    {formatRange(item.start, item.end, today)} · {ROADMAP_STATUS_LABEL[item.status]}
+                  <Text style={{ color: item.late ? theme.colors.statusDanger : theme.colors.foregroundMuted, fontSize: 11.5 }}>
+                    {formatRange(item.start, item.end, today)} · {item.late ? "Late" : ROADMAP_STATUS_LABEL[item.status]}
                   </Text>
                 </View>
                 <View style={{ height: 8, borderRadius: 4, backgroundColor: theme.colors.surface1 }}>
@@ -800,6 +814,12 @@ export function Roadmap({ props }: { props: Props }) {
             );
           })}
         </View>
+      ))}
+      {/* Items with no usable dates aren't drawn; say which, and why. */}
+      {roadmap.skipped.map((item, idx) => (
+        <Text key={idx} style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>
+          Not on the roadmap: {item.title || "an item"} ({item.reason})
+        </Text>
       ))}
     </View>
   );
@@ -845,7 +865,8 @@ export function Status({ props }: { props: Props }) {
               <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
                 {item.name}
               </Text>
-              <Text style={{ color, fontSize: 11.5, fontWeight: "600" }}>
+              <Text style={{ color: item.late ? theme.colors.statusDanger : color, fontSize: 11.5, fontWeight: "600" }}>
+                {item.late ? "Late · " : ""}
                 {item.status ? HEALTH_LABEL[item.status] : item.given ?? "Unknown"}
                 {item.progress !== null ? ` (${Math.round(item.progress)}%)` : ""}
               </Text>

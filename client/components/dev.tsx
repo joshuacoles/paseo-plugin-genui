@@ -36,7 +36,7 @@ import {
 import { readLogs, type LogLevel } from "../../shared/core/logs";
 import { formatAmount, formatMs, formatPercent as formatPerfPercent } from "../../shared/core/perf-units";
 import { formatElapsed, jobCountsText, readPipeline } from "../../shared/core/pipeline";
-import { readTrace, sourcePath } from "../../shared/core/stack-trace";
+import { readTrace, sourcePath, type TraceRelation } from "../../shared/core/stack-trace";
 import { countsText, failuresFirst, formatDuration, readTestRun } from "../../shared/core/test-results";
 import { findNode, readTreemap, trail, visibleChildren } from "../../shared/core/treemap";
 import { readWaterfall } from "../../shared/core/waterfall";
@@ -202,10 +202,22 @@ export function Logs({ props }: { props: Props }) {
   );
 }
 
+const FRAMES_SHOWN = 12;
+
+const RELATION_LABELS: Readonly<Record<TraceRelation, string>> = {
+  cause: "Caused by",
+  // The error above was raised while this one was being handled.
+  context: "Raised while handling",
+  member: "One of the errors",
+  suppressed: "Suppressed",
+};
+
 export function StackTrace({ props }: { props: Props }) {
   const { theme, openFile } = useUiRuntime();
   const parsed = useMemo(() => readTrace(props.trace), [props.trace]);
   const title = optionalText(props.title);
+  // Sections whose every frame is shown, past the first FRAMES_SHOWN.
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { trace } = parsed;
 
@@ -223,13 +235,22 @@ export function StackTrace({ props }: { props: Props }) {
       {title ? (
         <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>{title}</Text>
       ) : null}
-      {trace.sections.map((sec, sIdx) => (
-        <View key={sIdx} style={{ gap: 6 }}>
+      {trace.sections.map((sec, sIdx) => {
+        const all = expanded.has(sIdx);
+        const hidden = all ? 0 : Math.max(0, sec.frames.length - FRAMES_SHOWN);
+        return (
+        <View key={sIdx} style={{ gap: 6, marginLeft: sec.depth * 12 }}>
+          {/* How this error relates to the one above: what caused it, what it was handling. */}
+          {sec.relation !== null ? (
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontWeight: "600" }}>
+              {RELATION_LABELS[sec.relation]}
+            </Text>
+          ) : null}
           <Text selectable style={{ color: theme.colors.statusDanger, fontSize: 13, fontWeight: "700", fontFamily: "monospace" }}>
             {sec.type ? `${sec.type}: ${sec.message}` : sec.message}
           </Text>
           <View style={{ gap: 4 }}>
-            {sec.frames.slice(0, 12).map((frame, fIdx) => {
+            {(all ? sec.frames : sec.frames.slice(0, FRAMES_SHOWN)).map((frame, fIdx) => {
               const path = sourcePath(frame);
               return (
                 <Pressable
@@ -257,8 +278,20 @@ export function StackTrace({ props }: { props: Props }) {
                 </Pressable>
               );
             })}
+            <MoreRow hidden={hidden} step={hidden} word="more frames" onPress={() => setExpanded((prev) => new Set(prev).add(sIdx))} />
+            {sec.omitted > 0 ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, paddingHorizontal: 8 }}>
+                … {sec.omitted} {sec.omitted === 1 ? "frame" : "frames"} the trace itself left out
+              </Text>
+            ) : null}
           </View>
         </View>
+        );
+      })}
+      {trace.notes.map((note, idx) => (
+        <Text key={idx} style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+          {note}
+        </Text>
       ))}
     </View>
   );
