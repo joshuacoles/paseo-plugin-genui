@@ -572,6 +572,8 @@ export function Threads({ props }: { props: Props }) {
   const { theme, agentId } = useUiRuntime();
   const projectRpc = useProjectRpc();
   const parsedIds = parseThreadIds(props.ids);
+  // The parse is a new object each render; keying the fetch on it re-fetched without end.
+  const idsKey = JSON.stringify(parsedIds);
   const [state, setState] = useState<ThreadsResult | null>(null);
 
   useEffect(() => {
@@ -588,7 +590,8 @@ export function Threads({ props }: { props: Props }) {
     return () => {
       live = false;
     };
-  }, [agentId, parsedIds, projectRpc]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- idsKey stands for parsedIds
+  }, [agentId, idsKey, projectRpc]);
 
   if (!parsedIds.ok) return <ErrorLine message={parsedIds.error} />;
   if (state === null) {
