@@ -19,6 +19,8 @@ import {
 import {
   addItem,
   itemText,
+  decimals,
+  isoDate,
   radioOptions,
   sliderTicks,
   sliderValueAt,
@@ -40,7 +42,7 @@ import {
   type Props,
 } from "../../shared/logic/values";
 import { ErrorLine, RenderNodes, type GroupedButton } from "../node-renderer";
-import { propsKey, useUiRuntime } from "../runtime";
+import { propsKey, usePersistedState, useUiRuntime } from "../runtime";
 import { useItemFeedback } from "./feedback";
 import { LoadedImageView } from "./content";
 
@@ -82,7 +84,7 @@ export function Slider({ props }: { props: Props }) {
 
   return (
     <View style={{ gap: 6 }}>
-      <FieldLabel label={label} value={formatNumber(current)} />
+      <FieldLabel label={label} value={formatNumber(current, Math.max(decimals(step), decimals(current)))} />
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Pressable
           accessibilityRole="button"
@@ -147,7 +149,7 @@ export function Slider({ props }: { props: Props }) {
         {ticks.map((val, idx) => (
           <Pressable key={idx} onPress={() => setValue(binding.name, val)}>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10.5 }}>
-              {formatNumber(val)}
+              {formatNumber(val, decimals(step))}
             </Text>
           </Pressable>
         ))}
@@ -582,7 +584,18 @@ export function TextArea({ props }: { props: Props }) {
 }
 
 export function DateInput({ props }: { props: Props }) {
-  return <Input props={{ ...props, placeholder: "YYYY-MM-DD" }} />;
+  const { theme } = useUiRuntime();
+  const written = isBinding(props.value) && typeof props.value.value === "string" ? props.value.value.trim() : "";
+  // A date that doesn't exist (2026-02-30) or isn't yyyy-mm-dd says so before it is sent.
+  const invalid = written !== "" && isoDate(written) === null;
+  return (
+    <View style={{ gap: 4 }}>
+      <Input props={{ ...props, placeholder: "YYYY-MM-DD" }} />
+      {invalid ? (
+        <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>Not a date: write it as yyyy-mm-dd</Text>
+      ) : null}
+    </View>
+  );
 }
 
 export function Rating({ props }: { props: Props }) {
@@ -941,11 +954,17 @@ export function Form({ props }: { props: Props }) {
   const children = nodes(props.children);
   const submitLabel = optionalText(props.submit) ?? "Submit";
   const formNode: UiNode = { kind: "node", type: "Form", key: "form", props };
+  // What this Form sent. The block's answer is whatever was last sent from it, a FollowUps chip
+  // included, so the Form is submitted only when that answer is its own message.
+  const [sent, setSent] = usePersistedState<string | null>(`form:${submitLabel}`, null, (v) =>
+    typeof v === "string" ? v : null,
+  );
+  const submitted = answer !== null && answer === sent;
 
   return (
     <View style={{ gap: 10 }}>
       <RenderNodes nodes={children} />
-      {answer ? (
+      {submitted ? (
         <View
           style={{
             paddingHorizontal: 10,
@@ -962,6 +981,7 @@ export function Form({ props }: { props: Props }) {
           onPress={() => {
             const msg = formMessage(formNode);
             if (msg.trim() !== "") {
+              setSent(msg);
               void run([{ kind: "action", type: "send", text: msg }]);
             }
           }}

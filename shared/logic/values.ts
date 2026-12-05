@@ -129,6 +129,7 @@ const NUMBER_FORMAT = new Intl.NumberFormat("en-US", {
 });
 
 /** Locale-independent grouping, up to 2 decimals (matches `fmt`). */
-export function formatNumber(value: number): string {
-  return NUMBER_FORMAT.format(value);
+export function formatNumber(value: number, places?: number): string {
+  if (places === undefined || places <= 2) return NUMBER_FORMAT.format(value);
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: Math.min(10, places) }).format(value);
 }

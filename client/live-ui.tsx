@@ -18,7 +18,7 @@ import { resolveFileRpc, type GenUiBlockData, type GenUiTextData } from "../shar
 import { useAudioLoader, useImageLoader, useLoadedData, useTextLoader, type FileScope } from "./loaders";
 import { composeReply } from "../shared/logic/reply";
 import { RenderNodes } from "./render";
-import { clearQueue, queueOf, setQueued as setQueuedFor, useReplyQueue } from "./reply-queue";
+import { queueOf, removeSent, setQueued as setQueuedFor, useReplyQueue } from "./reply-queue";
 import { UiRuntimeContext, type UiRuntime } from "./runtime";
 import { canRenderWebIframe, mountSandboxedAppIframe, readStorage, writeStorage } from "./web";
 
@@ -113,6 +113,7 @@ export function LiveUi({
     [queueAgent, queuePrefix],
   );
 
+  const sending = useRef(false);
   const runAction = useCallback(
     async (action: Action) => {
       switch (action.type) {
@@ -125,12 +126,21 @@ export function LiveUi({
           setQueued(id, queued ? null : action.text);
           return;
         }
-        case "send":
-          await send(composeReply(queueOf(queueAgent).map((item) => item.text), action.text));
-          clearQueue(queueAgent);
+        case "send": {
+          // One send at a time: a second tap while a slow send is in flight would post it twice.
+          if (sending.current) return;
+          sending.current = true;
+          try {
+            const composed = queueOf(queueAgent);
+            await send(composeReply(composed.map((item) => item.text), action.text));
+            removeSent(queueAgent, composed);
+          } finally {
+            sending.current = false;
+          }
           setAnswer(action.text);
           writeStorage(answerKey, action.text);
           return;
+        }
         case "openUrl":
           await openExternalUrl(action.url);
           return;

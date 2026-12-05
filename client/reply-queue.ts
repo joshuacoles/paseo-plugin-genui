@@ -64,6 +64,16 @@ export function setQueued(agentId: string, id: string, text: string | null): voi
   write(agentId, next);
 }
 
+/**
+ * Removes the entries a reply was composed from, as they were then. One added, or changed, while
+ * the reply was being sent stays queued for the next.
+ */
+export function removeSent(agentId: string, sent: readonly QueuedReply[]): void {
+  const current = queueOf(agentId);
+  const left = current.filter((item) => !sent.some((gone) => gone.id === item.id && gone.text === item.text));
+  if (left.length !== current.length) write(agentId, left);
+}
+
 export function clearQueue(agentId: string): void {
   if (queueOf(agentId).length > 0) write(agentId, EMPTY);
 }

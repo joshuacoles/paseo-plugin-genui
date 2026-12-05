@@ -6,7 +6,7 @@ import { Icon } from "@getpaseo/plugin/client/react-native";
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { composeReply } from "../shared/logic/reply";
-import { clearQueue, knownQueueAgents, queueOf, setQueued, subscribeQueues, useReplyQueue } from "./reply-queue";
+import { clearQueue, knownQueueAgents, queueOf, removeSent, setQueued, subscribeQueues, useReplyQueue } from "./reply-queue";
 
 export function registerQueuePills(client: PluginClientContext): () => void {
   const pills = new Map<string, PluginButtonRegistration>();
@@ -91,9 +91,10 @@ function QueuePopover({
         <Pressable
           accessibilityRole="button"
           onPress={() => {
-            const text = composeReply(queueOf(agentId).map((item) => item.text), null);
+            const composed = queueOf(agentId);
+            const text = composeReply(composed.map((item) => item.text), null);
             if (text === "") return;
-            void send(text).then(() => clearQueue(agentId));
+            void send(text).then(() => removeSent(agentId, composed));
             close();
           }}
           style={{ paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, backgroundColor: theme.colors.accent }}
