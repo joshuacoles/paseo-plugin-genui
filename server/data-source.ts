@@ -184,11 +184,15 @@ async function readConfinedFile(
   }
 }
 
+// macOS's /tmp is a link to /private/tmp; elsewhere there is no /private/tmp, and trying it first
+// turned a missing /tmp file into a refusal to read outside the allowed folders.
+const PRIVATE_TMP = existsSync("/private/tmp");
+
 function tempAttempts(target: string): Attempt[] {
   if (contains("/private/tmp", target)) return [{ root: "/private/tmp", target }];
   if (!contains("/tmp", target)) return [];
   return [
-    { root: "/private/tmp", target: path.join("/private", target) },
+    ...(PRIVATE_TMP ? [{ root: "/private/tmp", target: path.join("/private", target) }] : []),
     { root: "/tmp", target },
   ];
 }

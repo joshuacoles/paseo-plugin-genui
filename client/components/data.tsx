@@ -1368,6 +1368,15 @@ export function Snippet({ props }: { props: Props }) {
   const { theme, openFile } = useUiRuntime();
   const filePath = text(props.path);
   const from = finiteNumber(props.from) ?? 1;
+  // The file is read on the daemon: until it arrives `code` is null, and a failure comes as `error`.
+  if (typeof props.error === "string") return <ErrorLine message={`${filePath}: ${props.error}`} />;
+  if (props.code === null || props.code === undefined) {
+    return (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontFamily: "monospace" }}>
+        Loading {filePath}…
+      </Text>
+    );
+  }
   const code = text(props.code);
   const lines = code.split("\n");
 

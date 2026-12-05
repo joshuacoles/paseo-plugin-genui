@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { agentStorageDir, resolveFileTarget } from "./data-source";
+import { agentStorageDir, loadAgentFile, resolveFileTarget } from "./data-source";
 
 const root = mkdtempSync(join(os.tmpdir(), "genui-target-"));
 const outside = mkdtempSync(join(os.tmpdir(), "genui-outside-"));
@@ -50,5 +50,13 @@ describe("resolveFileTarget", () => {
     const { paseo, agentId } = paseoIn(root);
     expect(await resolveFileTarget(paseo, agentId, "client/missing.tsx")).toMatchObject({ ok: true, kind: "missing" });
     expect(await resolveFileTarget(paseo, agentId, "client")).toMatchObject({ path: "client", kind: "directory" });
+  });
+});
+
+describe("loadAgentFile from /tmp", () => {
+  it("says a missing /tmp file is missing, not outside the allowed folders", async () => {
+    const { paseo, agentId } = paseoIn(root);
+    const result = await loadAgentFile(paseo, agentId, `/tmp/genui-missing-${Date.now()}.json`);
+    expect(result).toEqual({ ok: false, error: "file not found" });
   });
 });
