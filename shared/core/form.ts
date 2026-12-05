@@ -19,6 +19,7 @@ const FIELDS: Partial<Record<ComponentName, true>> = {
   OptionCards: true,
   // Only a bound Swatches is a field; a palette has no value to send.
   Swatches: true,
+  EditableTable: true,
 };
 
 const NUMBER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -41,6 +42,21 @@ function answer(value: Value): string {
   return JSON.stringify(value);
 }
 
+/** An EditableTable's rows, one line each: `- item: Pizza · price: 24`. */
+function tableAnswer(prompt: string, rows: Value): string[] {
+  const items = Array.isArray(rows) ? rows.filter((row) => typeof row === "object" && row !== null && !Array.isArray(row)) : [];
+  if (items.length === 0) return [`${prompt} —`];
+  return [
+    prompt,
+    ...items.map(
+      (row) =>
+        `- ${Object.entries(row as Record<string, Value>)
+          .map(([key, cell]) => `${key}: ${answer(cell) || "—"}`)
+          .join(" · ")}`,
+    ),
+  ];
+}
+
 /** One `label: value` line per field, in document order, at any depth. */
 function collect(value: Value, lines: string[]): void {
   if (Array.isArray(value)) {
@@ -55,7 +71,12 @@ function collect(value: Value, lines: string[]): void {
     const given = value.type === "Rating" && binding.value === 0 ? null : binding.value;
     const name = label || binding.name;
     // A label that is a question or ends in a colon already reads as a prompt.
-    lines.push(`${name}${/[?:]$/.test(name) ? "" : ":"} ${answer(given) || "—"}`);
+    const prompt = `${name}${/[?:]$/.test(name) ? "" : ":"}`;
+    if (value.type === "EditableTable") {
+      lines.push(...tableAnswer(prompt, given));
+      return;
+    }
+    lines.push(`${prompt} ${answer(given) || "—"}`);
     return;
   }
   for (const prop of Object.values(value.props)) collect(prop, lines);

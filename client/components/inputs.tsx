@@ -733,6 +733,35 @@ export function Swatches({ props }: { props: Props }) {
   );
 }
 
+/**
+ * One editable cell, showing the state's value. While it has focus it shows what is being typed
+ * ("1." on the way to "1.5"); otherwise the state, so a deleted row or a value set elsewhere shows.
+ */
+function TableCell({
+  value,
+  onChangeText,
+  style,
+}: {
+  value: unknown;
+  onChangeText: (text: string) => void;
+  style: React.ComponentProps<typeof TextInput>["style"];
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? (value === null || value === undefined ? "" : String(value));
+  return (
+    <TextInput
+      value={shown}
+      onFocus={() => setDraft(shown)}
+      onBlur={() => setDraft(null)}
+      onChangeText={(txt) => {
+        setDraft(txt);
+        onChangeText(txt);
+      }}
+      style={style}
+    />
+  );
+}
+
 export function EditableTable({ props }: { props: Props }) {
   const { theme, setValue } = useUiRuntime();
   const binding = isBinding(props.value) ? props.value : null;
@@ -797,8 +826,8 @@ export function EditableTable({ props }: { props: Props }) {
                 }
                 return (
                   <View key={col.key} style={{ width: 130, paddingHorizontal: 6, paddingVertical: 4 }}>
-                    <TextInput
-                      defaultValue={cellVal === null ? "" : String(cellVal)}
+                    <TableCell
+                      value={cellVal}
                       onChangeText={(txt) => {
                         if (col.type === "number") {
                           const parsed = parseNumberInput(txt);
