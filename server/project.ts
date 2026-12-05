@@ -890,6 +890,8 @@ function parentAgentOf(agent: { runtimeInfo?: unknown; labels?: Record<string, s
   return null;
 }
 
+const MAX_SUBTHREADS = 20;
+
 export async function readProjectThreads(
   paseo: PaseoApi,
   agentId: string,
@@ -899,17 +901,16 @@ export async function readProjectThreads(
   try {
     const { entries } = await paseo.agents.list();
     const byId = new Map(entries.map((entry) => [entry.agent.id, entry.agent]));
-    const own = byId.get(agentId) ?? null;
-    const targetAgents =
+    // With no ids: this agent's own subthreads, the newest first. Other agents in the same
+    // workspace aren't its subthreads, and archived ones are done.
+    const children =
       ids === null
         ? entries
             .map((e) => e.agent)
-            .filter((a) => {
-              const p = parentAgentOf(a);
-              if (p === agentId) return true;
-              return own !== null && a.workspaceId === own.workspaceId && a.id !== agentId;
-            })
-        : ids.map((id) => byId.get(id) ?? null);
+            .filter((a) => parentAgentOf(a) === agentId && !a.archivedAt)
+            .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+        : [];
+    const targetAgents = ids === null ? children.slice(0, MAX_SUBTHREADS) : ids.map((id) => byId.get(id) ?? null);
 
     const threads: (ThreadInfo | MissingThread)[] = await Promise.all(
       targetAgents.map(async (agent, index): Promise<ThreadInfo | MissingThread> => {
@@ -952,7 +953,7 @@ export async function readProjectThreads(
       ok: true,
       mode: ids === null ? "subthreads" : "ids",
       threads,
-      truncated: false,
+      truncated: ids === null && children.length > MAX_SUBTHREADS,
       fetchedAt: Date.now(),
     };
   } catch (cause) {
@@ -972,10 +973,8 @@ export async function readProjectEnvironments(
       paseo.agents.list(),
     ]);
     const ownAgent = agentsRes.entries.find((e) => e.agent.id === agentId)?.agent ?? null;
-    const ownWorkspace =
-      workspacesRes.entries.find((w) => w.id === ownAgent?.workspaceId) ??
-      workspacesRes.entries[0] ??
-      null;
+    // Only this agent's own workspace: another project's worktrees aren't "this project's".
+    const ownWorkspace = workspacesRes.entries.find((w) => w.id === ownAgent?.workspaceId) ?? null;
     if (!ownWorkspace) return failure("no-environment", "Couldn't find this agent's workspace");
 
     const projectWorkspaces = workspacesRes.entries.filter(
@@ -985,8 +984,10 @@ export async function readProjectEnvironments(
       projectWorkspaces.map(async (ws): Promise<EnvironmentInfo> => {
         const wsAgents = agentsRes.entries
           .map((e) => e.agent)
-          .filter((a) => a.workspaceId === ws.id);
-        const threads: EnvironmentThread[] = wsAgents.slice(0, 5).map((a) => ({
+          .filter((a) => a.workspaceId === ws.id)
+          .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+        // Every thread, for the counts; the five most recent, for the list.
+        const all: EnvironmentThread[] = wsAgents.map((a) => ({
           id: a.id,
           title: a.title?.trim() || `Agent ${a.id.slice(0, 8)}`,
           status: mapAgentStatus(a.status),
@@ -995,7 +996,8 @@ export async function readProjectEnvironments(
           subthread: parentAgentOf(a) !== null,
           activeAt: Date.parse(a.updatedAt) || Date.now(),
         }));
-        const live = threads.filter((t) => !t.archived);
+        const live = all.filter((t) => !t.archived);
+        const threads = all.slice(0, 5);
         const dir = ws.workspaceDirectory;
         const gitInfo = dir ? await detectGitBranches(dir) : null;
         const branch = gitInfo && gitInfo.ok ? gitInfo.branch : null;

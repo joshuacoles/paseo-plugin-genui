@@ -29,6 +29,8 @@ import {
   type ThreadsResult,
 } from "../../shared/core/project";
 import { chainSummary, readProvenance } from "../../shared/core/provenance";
+import { previewText } from "../../shared/core/thread-activity";
+import { threadSummary } from "../../shared/core/environments";
 import { analyse, countsText as werCountsText, formatWer, readTracks } from "../../shared/core/transcript";
 import { optionalText, type Props, type Tone } from "../../shared/logic/values";
 import { useProjectRpc } from "../loaders";
@@ -602,6 +604,13 @@ export function Threads({ props }: { props: Props }) {
     );
   }
   if (!state.ok) return <ErrorLine message={state.message} />;
+  if (state.threads.length === 0) {
+    return (
+      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        {state.mode === "subthreads" ? "No subthreads" : "No threads"}
+      </Text>
+    );
+  }
 
   return (
     <View style={{ gap: 6 }}>
@@ -628,7 +637,7 @@ export function Threads({ props }: { props: Props }) {
             </View>
             {t.lastMessage ? (
               <Text numberOfLines={2} style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-                {t.lastMessage.text}
+                {previewText(t.lastMessage.text)}
               </Text>
             ) : null}
           </View>
@@ -636,6 +645,9 @@ export function Threads({ props }: { props: Props }) {
           <ErrorLine key={t.id} message={`Thread ${t.id} not found`} />
         ),
       )}
+      {state.truncated ? (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>Showing the {state.threads.length} most recent</Text>
+      ) : null}
     </View>
   );
 }
@@ -683,7 +695,7 @@ export function Environments() {
               {env.name ?? env.id} {env.branch ? `(${env.branch})` : ""}
             </Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
-              {env.kind} · {env.threadCounts.live} active
+              {threadSummary(env)}
             </Text>
           </View>
           {env.path ? (
@@ -774,6 +786,7 @@ export function Compare({ props }: { props: Props }) {
   const parsed = useMemo(() => readCompare(props.images), [props.images]);
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { images } = parsed;
+  if (images.length === 0) return <ErrorLine message="Compare has no images to show: each needs a src" />;
 
   return (
     <View style={{ flexDirection: compact ? "column" : "row", gap: 10 }}>
@@ -806,6 +819,7 @@ export function Transcript({ props }: { props: Props }) {
   const audioPath = optionalText(props.audio);
   const analysis = useMemo(() => (parsed.ok ? analyse(parsed.tracks) : null), [parsed]);
   if (!parsed.ok || analysis === null) return <ErrorLine message={parsed.ok ? "no tracks" : parsed.error} />;
+  if (parsed.tracks.length === 0) return <ErrorLine message="Transcript has no tracks" />;
 
   return (
     <View style={{ gap: 8 }}>
