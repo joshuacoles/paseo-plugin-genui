@@ -1,6 +1,7 @@
 import { Icon, TextInput, copyText as copyToClipboard, useToast } from "@getpaseo/plugin/client/react-native";
 import { ExternalLink } from "@getpaseo/plugin/client/ui";
-import { InlineMarkdown } from "../markdown";
+import { InlineMarkdown, MarkdownText } from "../markdown";
+import { languageOf } from "../../shared/logic/highlight";
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { formatRatio, readBenchmark } from "../../shared/core/benchmark";
@@ -683,11 +684,20 @@ function FindingFix({ item }: { item: Finding }) {
     ) : null;
   }
   if (fix.kind === "proposal") {
+    // One line reads inline after "Fix:"; steps, paragraphs or a code block get the full Markdown.
+    if (!fix.text.includes("\n")) {
+      return (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+          <Text style={{ fontWeight: "600", color: theme.colors.foreground }}>Fix: </Text>
+          <InlineMarkdown text={fix.text} theme={theme} />
+        </Text>
+      );
+    }
     return (
-      <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-        <Text style={{ fontWeight: "600", color: theme.colors.foreground }}>Fix: </Text>
-        <InlineMarkdown text={fix.text} theme={theme} />
-      </Text>
+      <View style={{ gap: 4 }}>
+        <Text style={{ fontWeight: "600", color: theme.colors.foreground, fontSize: 12 }}>Fix</Text>
+        <MarkdownText text={fix.text} theme={theme} compact size={12} color={theme.colors.foregroundMuted} />
+      </View>
     );
   }
   const view = fixView(fix, source, file);
@@ -708,7 +718,13 @@ function FindingFix({ item }: { item: Finding }) {
         view.kind === "patch" ? (
           <Diff props={{ patch: view.patch }} />
         ) : (
-          <Code props={{ code: view.kind === "code" ? view.code : view.text }} />
+          <Code
+            props={{
+              code: view.kind === "code" ? view.code : view.text,
+              // The fix's own language, else the file's.
+              language: (view.kind === "code" ? view.language : null) ?? languageOf(file) ?? null,
+            }}
+          />
         )
       ) : null}
     </View>

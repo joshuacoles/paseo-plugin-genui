@@ -539,7 +539,7 @@ export const COMPONENTS = {
   Findings: {
     group: "Dev",
     params: [{ name: "items", kind: "any" }, { name: "title", kind: "string", optional: true }, comments, editable],
-    summary: "review/lint/type errors [{id?, severity, title, file?, line?, detail?, fix?, status?: open|fixed|confirmed|rejected}] or Load ESLint JSON, SARIF, tsc output; id: a short label shown on the card, the user selects and comments by it (default F1, F2…)",
+    summary: "review/lint/type errors [{id?, severity, title, file?, line?, detail?, fix?, status?: open|fixed|confirmed|rejected}] or Load ESLint JSON, SARIF, tsc output; id: a short label shown on the card, the user selects and comments by it (default F1, F2…); fix: Markdown (prose, steps, fenced code) or a unified diff",
   },
   Coverage: {
     group: "Dev",

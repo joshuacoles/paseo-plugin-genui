@@ -53,10 +53,10 @@ export interface TextEdit {
 
 export type Fix =
   | { readonly kind: "patch"; readonly patch: string }
-  | { readonly kind: "code"; readonly code: string }
+  | { readonly kind: "code"; readonly code: string; readonly language?: string | null }
   /** Edits a tool gave without the file's text; a patch once the file is read (editsPatch). */
   | { readonly kind: "edits"; readonly edits: readonly TextEdit[] }
-  /** A reviewer's proposed fix in prose (a review's `fix`). */
+  /** A proposed fix in Markdown: prose, lists, fenced code (an agent's or a review's `fix`). */
   | { readonly kind: "proposal"; readonly text: string };
 
 /**
@@ -290,6 +290,27 @@ function scaleWord(word: string | null): SeverityScale | null {
   return Object.hasOwn(RISK_WORDS, key) ? "risk" : null;
 }
 
+/**
+ * A written finding's fix. Text is Markdown (prose, a list of steps, fenced code), unless it is a
+ * unified diff. `{code, language?}` is code to apply as it stands, `{patch}` a diff, and
+ * `{markdown}` or `{text}` Markdown.
+ */
+function listFix(value: Value | undefined): Fix | null {
+  const written = str(value);
+  if (written !== null) {
+    if (written.trim() === "") return null;
+    return looksLikePatch(written) ? { kind: "patch", patch: written } : { kind: "proposal", text: written.trim() };
+  }
+  const fields = value === undefined ? null : fieldsOf(value);
+  if (fields === null) return null;
+  const patch = str(fields.patch) ?? str(fields.diff);
+  if (patch !== null) return { kind: "patch", patch };
+  const code = str(fields.code);
+  if (code !== null) return { kind: "code", code, language: str(fields.language) ?? str(fields.lang) };
+  const text = str(fields.markdown) ?? str(fields.text);
+  return text !== null && text.trim() !== "" ? { kind: "proposal", text: text.trim() } : null;
+}
+
 function listFinding(item: Value): { finding: Finding; scale: SeverityScale | null } | null {
   const fields = fieldsOf(item);
   if (fields === null) {
@@ -302,10 +323,7 @@ function listFinding(item: Value): { finding: Finding; scale: SeverityScale | nu
   const severity = severityOf(fields.severity ?? fields.level ?? fields.priority) ?? "medium";
   const where = str(fields.file) ?? str(fields.path) ?? str(fields.filename) ?? str(fields.location);
   const located = where === null ? null : splitLocation(where);
-  const fixText = str(fields.fix) ?? str(fields.suggestion);
-  const patch = fixText !== null && looksLikePatch(fixText);
-  // A review's `fix` is the reviewer's proposal in prose; elsewhere it is code to apply.
-  const proposal = fixText !== null && !patch && (fields.issue !== undefined || fields.area !== undefined);
+  const fix = listFix(fields.fix ?? fields.suggestion);
   return {
     finding: finding({
       severity,
@@ -316,7 +334,7 @@ function listFinding(item: Value): { finding: Finding; scale: SeverityScale | nu
       endLine: positiveInteger(fields.endLine),
       endColumn: positiveInteger(fields.endColumn),
       detail: str(fields.detail) ?? str(fields.description) ?? str(fields.body),
-      fix: fixText === null ? null : proposal ? { kind: "proposal", text: fixText.trim() } : patch ? { kind: "patch", patch: fixText } : { kind: "code", code: fixText },
+      fix,
       rule: str(fields.rule) ?? str(fields.area) ?? str(fields.category) ?? str(fields.ruleId) ?? str(fields.check) ?? str(fields.code),
       url: str(fields.url) ?? str(fields.link) ?? str(fields.docs),
       evidence: str(fields.evidence),
@@ -1143,7 +1161,7 @@ export function severitySummary(findings: readonly Finding[], scale: SeveritySca
 /** A fix the way a card shows it: prose, code, or a unified patch. */
 export type FixView =
   | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "code"; readonly code: string }
+  | { readonly kind: "code"; readonly code: string; readonly language?: string | null }
   | { readonly kind: "patch"; readonly patch: string };
 
 function positionText(position: FilePosition): string {
@@ -1159,7 +1177,7 @@ export function fixView(fix: Fix, source: string | null = null, path: string | n
     case "proposal":
       return { kind: "text", text: fix.text };
     case "code":
-      return { kind: "code", code: fix.code };
+      return fix.language ? { kind: "code", code: fix.code, language: fix.language } : { kind: "code", code: fix.code };
     case "patch":
       return { kind: "patch", patch: fix.patch };
     case "edits": {

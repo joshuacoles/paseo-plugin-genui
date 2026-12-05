@@ -7,7 +7,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollVie
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { funnelStages, intensity, percentages, pieSlices, trendChange, trendLabel, valueRange } from "../../shared/logic/chartMath";
 import { barChart, barChartHeight, gaugeBody, gaugeHeight, inkOn, lineChart, luminance, radarChart, radarChartHeight, scatterChart, sequentialColor, sparklineBody, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
-import { SYNTAX_DARK, SYNTAX_LIGHT, highlight, highlightLines, languageOf, type Token, type TokenKind } from "../../shared/logic/highlight";
+import { highlight, highlightLines, languageOf } from "../../shared/logic/highlight";
+import { syntaxColors, TokenText } from "../markdown";
 import { buildTree, defaultExpanded, diffLineKinds, stepStatus, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -266,22 +267,7 @@ const domElement = React.createElement as unknown as (type: string, props: Recor
 /** Syntax colours for this theme, light or dark by its surface as the charts decide. */
 function useSyntaxColors() {
   const { theme } = useUiRuntime();
-  const surfaceLight = luminance(theme.colors.surface1);
-  const dark = surfaceLight !== null ? surfaceLight < 0.4 : (luminance(theme.colors.foreground) ?? 0) > 0.5;
-  return (kind: TokenKind) => (kind === "plain" ? theme.colors.foreground : (dark ? SYNTAX_DARK : SYNTAX_LIGHT)[kind]);
-}
-
-/** Coloured tokens as nested Text, so a line stays one selectable run. */
-function TokenText({ tokens, color }: { tokens: readonly Token[]; color: (kind: TokenKind) => string }) {
-  return (
-    <>
-      {tokens.map((token, index) => (
-        <Text key={index} style={{ color: color(token.kind), fontStyle: token.kind === "comment" ? "italic" : "normal" }}>
-          {token.text}
-        </Text>
-      ))}
-    </>
-  );
+  return syntaxColors(theme);
 }
 
 function useChartTheme() {

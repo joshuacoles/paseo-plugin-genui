@@ -57,7 +57,7 @@ describe("fixThisMessage", () => {
   });
 
   it("leaves code fixes out of the message", () => {
-    const [item] = report([{ severity: "high", title: "Off by one", file: "a.ts", line: 1, fix: "i <= n" }]).findings;
+    const [item] = report([{ severity: "high", title: "Off by one", file: "a.ts", line: 1, fix: { code: "i <= n" } }]).findings;
     expect(fixThisMessage(item!)).toBe("Fix F1: Off by one at a.ts:1");
   });
 });
@@ -136,5 +136,24 @@ describe("selectionMessage", () => {
     expect(selectionMessage(findings, scale)).toBe("Selected findings (2):\n- R1 a.ts:4 high: Null deref\n- R2 low: Typo");
     expect(selectionMessage(findings.slice(1), scale)).toBe("Selected finding:\n- R2 low: Typo");
     expect(selectionMessage([], scale)).toBeNull();
+  });
+});
+
+describe("a written finding's fix", () => {
+  const fixOf = (fix: unknown) => report([{ severity: "low", title: "T", fix }]).findings[0]!.fix;
+
+  it("reads text as Markdown, a diff as a patch", () => {
+    expect(fixOf("Pass the **payload** too:\n\n- requeue it\n- keep the id")).toEqual({
+      kind: "proposal",
+      text: "Pass the **payload** too:\n\n- requeue it\n- keep the id",
+    });
+    expect(fixOf("--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-a\n+b")?.kind).toBe("patch");
+  });
+
+  it("takes code, a patch or Markdown spelled out", () => {
+    expect(fixOf({ code: "i <= n", language: "ts" })).toEqual({ kind: "code", code: "i <= n", language: "ts" });
+    expect(fixOf({ patch: "--- a\n+++ b" })).toEqual({ kind: "patch", patch: "--- a\n+++ b" });
+    expect(fixOf({ markdown: "Do *this*" })).toEqual({ kind: "proposal", text: "Do *this*" });
+    expect(fixOf("  ")).toBeNull();
   });
 });

@@ -3,23 +3,48 @@ import { openExternalUrl } from "@getpaseo/plugin/client";
 import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { parseInline, parseMarkdown, type Block, type Inline } from "../shared/diagram/markdown";
+import { highlight, languageOf, SYNTAX_DARK, SYNTAX_LIGHT, type Token, type TokenKind } from "../shared/logic/highlight";
+import { luminance } from "../shared/logic/svg-chart";
+
+/** Syntax colours for a theme: light or dark by its surface, as the charts decide. */
+export function syntaxColors(theme: PluginTheme): (kind: TokenKind) => string {
+  const surfaceLight = luminance(theme.colors.surface1);
+  const dark = surfaceLight !== null ? surfaceLight < 0.4 : (luminance(theme.colors.foreground) ?? 0) > 0.5;
+  return (kind) => (kind === "plain" ? theme.colors.foreground : (dark ? SYNTAX_DARK : SYNTAX_LIGHT)[kind]);
+}
+
+/** Coloured tokens as nested Text, so a line stays one selectable run. */
+export function TokenText({ tokens, color }: { tokens: readonly Token[]; color: (kind: TokenKind) => string }) {
+  return (
+    <>
+      {tokens.map((token, index) => (
+        <Text key={index} style={{ color: color(token.kind), fontStyle: token.kind === "comment" ? "italic" : "normal" }}>
+          {token.text}
+        </Text>
+      ))}
+    </>
+  );
+}
 
 export function MarkdownText({
   text,
   theme,
   compact = false,
   color,
+  size = 13.5,
 }: {
   text: string;
   theme: PluginTheme;
   compact?: boolean;
   color?: string;
+  /** Body text size; inside a card's smaller text, 12 or so. */
+  size?: number;
 }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <View style={{ gap: compact ? 6 : 8 }}>
       {blocks.map((block, index) => (
-        <BlockView key={index} block={block} theme={theme} color={color} />
+        <BlockView key={index} block={block} theme={theme} color={color} size={size} />
       ))}
     </View>
   );
@@ -35,15 +60,17 @@ function BlockView({
   block,
   theme,
   color,
+  size,
 }: {
   block: Block;
   theme: PluginTheme;
   color?: string;
+  size: number;
 }) {
   const body = {
     color: color ?? theme.colors.foreground,
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: size,
+    lineHeight: Math.round(size * 1.48),
   };
 
   if (block.kind === "rule") {
@@ -78,7 +105,7 @@ function BlockView({
             lineHeight: 18,
           }}
         >
-          {block.text}
+          <TokenText tokens={highlight(block.text, languageOf(block.language))} color={syntaxColors(theme)} />
         </Text>
       </View>
     );
