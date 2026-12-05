@@ -11,12 +11,14 @@ import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../
 import {
   addMonths,
   dayKey,
+  firstWeekday,
   initialMonth,
   localToday,
   monthKey,
   monthWeeks,
   parseEvents,
   parseMonth,
+  weekdayLabels,
 } from "../../shared/logic/explain-logic";
 import {
   asRecord,
@@ -1095,7 +1097,12 @@ export function Calendar({ props }: { props: Props }) {
   const startMonth = useMemo(() => initialMonth(events, requested, today), [events, requested, today]);
   const [month, setMonth] = useSeededState(startMonth);
 
-  const weeks = useMemo(() => monthWeeks(month, 1), [month]);
+  // The week starts where the reader's does (Sunday in the US, Monday in most of Europe).
+  const firstDay = useMemo(() => firstWeekday(Intl.DateTimeFormat().resolvedOptions().locale), []);
+  const dayNames = useMemo(() => weekdayLabels(firstDay), [firstDay]);
+  const weeks = useMemo(() => monthWeeks(month, firstDay), [month, firstDay]);
+  // A day tapped to list all its events, when it has more than the cell shows.
+  const [openDay, setOpenDay] = useState<string | null>(null);
   const byDay = useMemo(() => {
     const map = new Map<string, typeof events>();
     for (const ev of events) {
@@ -1134,22 +1141,32 @@ export function Calendar({ props }: { props: Props }) {
           </Pressable>
         </View>
       </View>
+      <View style={{ flexDirection: "row", gap: 4 }}>
+        {dayNames.map((name, idx) => (
+          <Text key={idx} style={{ flex: 1, textAlign: "center", color: theme.colors.foregroundMuted, fontSize: 10.5 }}>
+            {name}
+          </Text>
+        ))}
+      </View>
       {weeks.map((week, wIdx) => (
         <View key={wIdx} style={{ flexDirection: "row", gap: 4 }}>
           {week.map((day, dIdx) => {
             const key = day === null ? "" : dayKey({ ...month, day });
             const dayEvents = key ? byDay.get(key) ?? [] : [];
+            const more = dayEvents.length - 2;
             return (
-              <View
+              <Pressable
                 key={dIdx}
+                disabled={more <= 0}
+                onPress={() => setOpenDay((open) => (open === key ? null : key))}
                 style={{
                   flex: 1,
                   minHeight: 44,
                   borderRadius: 6,
                   padding: 4,
                   backgroundColor: day === null ? "transparent" : theme.colors.surface1,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: theme.colors.border,
+                  borderWidth: openDay === key && key !== "" ? 1.5 : StyleSheet.hairlineWidth,
+                  borderColor: openDay === key && key !== "" ? theme.colors.accent : theme.colors.border,
                   gap: 2,
                 }}
               >
@@ -1165,11 +1182,24 @@ export function Calendar({ props }: { props: Props }) {
                     {ev.title}
                   </Text>
                 ))}
-              </View>
+                {more > 0 ? (
+                  <Text style={{ color: theme.colors.accent, fontSize: 10, fontWeight: "600" }}>+{more}</Text>
+                ) : null}
+              </Pressable>
             );
           })}
         </View>
       ))}
+      {openDay !== null && (byDay.get(openDay)?.length ?? 0) > 0 ? (
+        <View style={{ gap: 3, paddingTop: 2 }}>
+          <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>{openDay}</Text>
+          {(byDay.get(openDay) ?? []).map((ev, idx) => (
+            <Text key={idx} style={{ color: toneColor(theme, ev.tone), fontSize: 12 }}>
+              {ev.title}
+            </Text>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -1178,12 +1208,17 @@ export function CalendarHeatmap({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
   const { values } = useMemo(() => readDays(props.days), [props.days]);
   const label = optionalText(props.label);
+  // The cells' colour: the tone asked for, else the accent.
+  const cellTone = tone(props.tone);
+  const fill = cellTone === "neutral" ? theme.colors.accent : toneColor(theme, cellTone);
   const stats = useMemo(() => calendarStats(values), [values]);
   const days = [...values.keys()].sort((a, b) => a - b);
   if (days.length === 0) return <ErrorLine message="CalendarHeatmap has no valid dates" />;
   const first = days[0]!;
   const last = Math.max(first + 28, days[days.length - 1]!);
   const layout = calendarLayout(first, last);
+  // A year at most: the latest 53 weeks, so the newest days are the ones kept.
+  const shift = Math.max(0, layout.weeks - 53);
   const peakVal = stats.peak?.value ?? 1;
 
   return (
@@ -1198,29 +1233,43 @@ export function CalendarHeatmap({ props }: { props: Props }) {
         </Text>
       </View>
       <ScrollView horizontal>
-        <View style={{ flexDirection: "row", gap: 3 }}>
-          {/* A year at most: the latest 53 weeks, so the newest days are the ones kept. */}
-          {Array.from({ length: Math.min(53, layout.weeks) }, (_, i) => i + Math.max(0, layout.weeks - 53)).map((w) => (
-            <View key={w} style={{ gap: 3 }}>
-              {Array.from({ length: 7 }, (__, d) => {
-                const day = layout.start + w * 7 + d;
-                const val = values.get(day) ?? 0;
-                const active = val > 0;
-                return (
-                  <View
-                    key={d}
-                    style={{
-                      width: 11,
-                      height: 11,
-                      borderRadius: 2,
-                      backgroundColor: active ? theme.colors.accent : theme.colors.surface2,
-                      opacity: active ? Math.max(0.25, Math.min(1, val / peakVal)) : 0.4,
-                    }}
-                  />
-                );
-              })}
-            </View>
-          ))}
+        <View style={{ gap: 3 }}>
+          {/* Month names over the column each month starts in: 11px cells and 3px gaps. */}
+          <View style={{ height: 13 }}>
+            {layout.months
+              .filter((m) => m.week >= shift)
+              .map((m) => (
+                <Text
+                  key={m.week}
+                  style={{ position: "absolute", left: (m.week - shift) * 14, color: theme.colors.foregroundMuted, fontSize: 10 }}
+                >
+                  {m.label}
+                </Text>
+              ))}
+          </View>
+          <View style={{ flexDirection: "row", gap: 3 }}>
+            {Array.from({ length: Math.min(53, layout.weeks) }, (_, i) => i + shift).map((w) => (
+              <View key={w} style={{ gap: 3 }}>
+                {Array.from({ length: 7 }, (__, d) => {
+                  const day = layout.start + w * 7 + d;
+                  const val = values.get(day) ?? 0;
+                  const active = val > 0;
+                  return (
+                    <View
+                      key={d}
+                      style={{
+                        width: 11,
+                        height: 11,
+                        borderRadius: 2,
+                        backgroundColor: active ? fill : theme.colors.surface2,
+                        opacity: active ? Math.max(0.25, Math.min(1, val / peakVal)) : 0.4,
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            ))}
+          </View>
         </View>
       </ScrollView>
     </View>

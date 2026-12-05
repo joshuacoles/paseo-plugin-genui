@@ -234,6 +234,18 @@ export function monthWeeks(month: Month, firstDay: number): (number | null)[][] 
   return Array.from({ length: cells.length / 7 }, (_, week) => cells.slice(week * 7, week * 7 + 7));
 }
 
+/** The seven weekday initials a month grid heads its columns with, from `firstDay` (0 Sunday). */
+export function weekdayLabels(firstDay: number, locale?: string): string[] {
+  let format: Intl.DateTimeFormat;
+  try {
+    format = new Intl.DateTimeFormat(locale, { weekday: "narrow", timeZone: "UTC" });
+  } catch {
+    format = new Intl.DateTimeFormat("en-US", { weekday: "narrow", timeZone: "UTC" });
+  }
+  // 2023-01-01 was a Sunday.
+  return Array.from({ length: 7 }, (_, index) => format.format(new Date(Date.UTC(2023, 0, 1 + ((firstDay + index) % 7)))));
+}
+
 /** CLDR regions whose week starts on Sunday or Saturday; everywhere else it is Monday. */
 const SUNDAY_REGIONS =
   "AG AS BD BR BS BT BW BZ CA CN CO DM DO ET GT GU HK HN ID IL IN JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW".split(" ");
