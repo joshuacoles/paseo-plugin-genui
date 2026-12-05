@@ -9,7 +9,7 @@ Where the `joshuacoles` customisation of paseo-plugin-genui stands, and what to 
 - **Work happens in a worktree branch** (this one: `findings-show-parsed` in `~/.paseo/worktrees/3rzp68f8/naive-lynx`). It reaches `joshuacoles` only through the ship script.
 - **Shipping**: commit, then `npm run ship:local`. It refuses uncommitted work, runs `tsc --noEmit` and the whole vitest suite, checks the plugin checkout is clean and can fast-forward, fast-forwards it, reloads the plugin and waits for "Plugin ready". If it prints `SHIP STOPPED`, fix the cause and run it again. Don't chain test, commit and ship by hand.
 - **Pushing to the fork** is a separate step, and only when asked: `git -C ~/checkouts/paseo-plugin-genui push origin joshuacoles`.
-- **Versions**: the Paseo app and daemon are on 0.19.x. genui builds against plugin SDK 0.19.1 types but still declares `paseo >= 0.14.0`; `workspaceLayout` is feature-detected at runtime so older apps get a toast instead of a crash.
+- **Versions**: the Paseo app and daemon are on 0.19.x. genui builds against plugin SDK 0.19.1 types and declares `paseo >= 0.19.0` (the fork isn't upstreamed whole; any upstream work would be patches cut from it).
 
 ## State of the branch
 
@@ -32,7 +32,7 @@ What was built (`a109ba1`):
 - **Opening.** A `File` chip, and every other file location (Findings, stack frames), opens Paseo's file viewer the way chat links do: `client.workspaceLayout(workspaceId).open({ panelId: "paseo/file", params: { path, lineStart } })`, or `paseo/files` with `reveal` for a folder. The opener is built in `index.client.tsx` (feature-detected) and used in `TimelineBlockItem.openFile` (`client/live-ui.tsx`).
 - **Path resolution.** The daemon resolves the written path first: new RPC `genui.resolve_file`, implemented by `resolveFileTarget` in `server/data-source.ts`. It handles paths relative to the workspace root, `$BB_THREAD_STORAGE/…`, `~/…` and absolute paths. Inside the workspace it returns the path relative to the root; outside, absolute. This is Paseo's convention (`packages/app/src/assistant-file-links/path-open.ts`). It also reports file, directory or missing.
 - **The chip** is a `Pressable` now, not an `<a href>`. The raw href is what blanked the app on click.
-- **Apps before 0.19** show a toast that opening needs 0.19; a missing file shows a "doesn't exist" toast.
+- A missing file shows a "doesn't exist" toast.
 
 **Status:** the user found it needs the **daemon** on 0.19 as well, not only the app. Not diagnosed further.
 
@@ -44,7 +44,7 @@ What was built (`a109ba1`):
    - files outside the workspace (whether `paseo/file` reads them);
    - `lineStart` being honoured;
    - the toast when the app is on 0.19 but the daemon on 0.18. Today a 0.18 daemon probably makes `open()` throw or do nothing; if so, say "needs Paseo 0.19 on the server" in the toast.
-4. Done: the devDependency is on `@getpaseo/plugin` 0.19.1 and the casts are gone. Still open: whether to raise `requirements.paseo`.
+4. Done: the devDependency is on `@getpaseo/plugin` 0.19.1 and the casts are gone. `requirements.paseo` is now `>=0.19.0` and the pre-0.19 fallback is gone.
 
 ## Parked work
 

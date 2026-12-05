@@ -33,20 +33,15 @@ export default function contribute(client: PluginClientContext) {
 
   const removeQueuePills = registerQueuePills(client);
 
-  // Paseo 0.19 lets a plugin open its own panels, the file viewer among them. The types say
-  // workspaceLayout is always there, but apps before 0.19 lack it, so file references there say so
-  // rather than open.
-  const openInPaseo: PaseoFileOpener | null =
-    typeof client.workspaceLayout === "function"
-      ? (workspaceId, target) => {
-          try {
-            client.workspaceLayout(workspaceId).open(target);
-            return true;
-          } catch (cause) {
-            return cause instanceof Error ? cause.message : String(cause);
-          }
-        }
-      : null;
+  // Opens one of Paseo's panels (the file viewer, the Files panel) in a workspace, as chat links do.
+  const openInPaseo: PaseoFileOpener = (workspaceId, target) => {
+    try {
+      client.workspaceLayout(workspaceId).open(target);
+      return true;
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : String(cause);
+    }
+  };
 
   client.addTimelineTransformer({
     id: "genui-assistant",

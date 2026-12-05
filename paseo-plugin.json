@@ -10,6 +10,6 @@
     "assets/screenshot-playground.png"
   ],
   "requirements": {
-    "paseo": ">=0.14.0"
+    "paseo": ">=0.19.0"
   }
 }

@@ -499,7 +499,7 @@ export function SpecBlockView({
 }
 
 /**
- * Opens one of Paseo's panels in a workspace (Paseo 0.19's workspaceLayout): true when it did,
+ * Opens one of Paseo's panels in a workspace (through workspaceLayout): true when it did,
  * else why not.
  */
 export type PaseoFileOpener = (workspaceId: string, target: PluginPanelTarget) => true | string;
@@ -514,7 +514,7 @@ export function TimelineBlockItem({
   openInPaseo,
 }: PluginTimelineItemProps<GenUiBlockData> & {
   playAudio: UiRuntime["playAudio"];
-  openInPaseo: PaseoFileOpener | null;
+  openInPaseo: PaseoFileOpener;
 }) {
   const paseo = usePaseo();
   const toast = useToast();
@@ -530,8 +530,7 @@ export function TimelineBlockItem({
   );
 
   // A file reference opens in Paseo's own file viewer, as chat links do: the path resolved on the
-  // daemon (relative to the workspace, thread storage, ~), the line kept. Apps before Paseo 0.19
-  // have no way for a plugin to open it, so they say so rather than doing something else.
+  // daemon (relative to the workspace, thread storage, ~), the line kept.
   const openFile = useCallback(
     async (path: string, line?: number) => {
       const target = await resolveFile({ agentId, path }).catch((cause: unknown) => ({
@@ -545,10 +544,6 @@ export function TimelineBlockItem({
       if (target.kind === "missing") {
         toast.show(`${path} doesn't exist`, { variant: "error" });
         return true;
-      }
-      if (openInPaseo === null) {
-        toast.show("Opening files from a card needs the Paseo 0.19 app or later", { variant: "warning" });
-        return false;
       }
       if (target.workspaceId === null) {
         toast.show(`Can't open ${path}: the daemon didn't report this agent's workspace`, { variant: "warning" });

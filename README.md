@@ -24,7 +24,7 @@ Or from npm:
 paseo plugin add npm:paseo-plugin-genui
 ```
 
-Requires Paseo 0.14.0 or later.
+Requires Paseo 0.19.0 or later.
 
 ## What an answer looks like
 
