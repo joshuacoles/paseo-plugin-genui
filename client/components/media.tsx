@@ -1,6 +1,6 @@
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { ExternalLink } from "@getpaseo/plugin/client/ui";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Image as RNImage, Pressable, StyleSheet, Text, View } from "react-native";
 import { fitView, project, tileZoom, toScreen, visibleTiles, zoomAround } from "../../shared/logic/mapMath";
 import { hotspotPoints, imageRef } from "../../shared/logic/references-model";
@@ -246,22 +246,47 @@ export function MapView({ props }: { props: Props }) {
   const tiles = useMemo(() => visibleTiles(view, mapSize, tileZoom(view)), [view, mapSize]);
   const screen = resolved.map((place) => ({ place, pt: toScreen(project(place.lat, place.lng), view, mapSize) }));
   const [tileData, setTileData] = useState<ReadonlyMap<string, string>>(new Map());
+  const [tileError, setTileError] = useState<string | null>(null);
+  const loaded = useRef(tileData);
+  loaded.current = tileData;
 
+  // Fetch the tiles on screen once per layout. A tile arriving doesn't restart the others (that
+  // threw away every result still in flight), and a failed one is tried twice more before the
+  // map says why it is blank.
   useEffect(() => {
     let live = true;
-    for (const tile of tiles) {
+    const wanted = tiles.filter((tile) => !loaded.current.has(`${tile.z}/${tile.x}/${tile.y}`));
+    async function fetchTile(tile: (typeof tiles)[number]): Promise<void> {
       const k = `${tile.z}/${tile.x}/${tile.y}`;
-      if (tileData.has(k)) continue;
-      void loadTile(tile.z, tile.x, tile.y).then((res) => {
-        if (live && res.ok) {
+      for (let attempt = 0; attempt < 3 && live; attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+        const res = await loadTile(tile.z, tile.x, tile.y).catch((cause: unknown) => ({
+          ok: false as const,
+          error: cause instanceof Error ? cause.message : String(cause),
+        }));
+        if (!live) return;
+        if (res.ok) {
           setTileData((prev) => new Map(prev).set(k, res.dataUrl));
+          return;
         }
-      });
+        // Web lookups turned off: trying again won't help.
+        const off = "off" in res && res.off === true;
+        if (off || attempt === 2) {
+          setTileError(res.error);
+          return;
+        }
+      }
     }
+    // Two at a time, as the daemon fetches them.
+    const queue = [...wanted];
+    const worker = async () => {
+      while (live && queue.length > 0) await fetchTile(queue.shift()!);
+    };
+    void Promise.all([worker(), worker()]);
     return () => {
       live = false;
     };
-  }, [loadTile, tiles, tileData]);
+  }, [loadTile, tiles]);
 
   return (
     <View
@@ -372,6 +397,20 @@ export function MapView({ props }: { props: Props }) {
               <Text style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "700" }}>−</Text>
             </Pressable>
           </View>
+          {tileError !== null && tiles.some((tile) => !tileData.has(`${tile.z}/${tile.x}/${tile.y}`)) ? (
+            <Text
+              style={{
+                position: "absolute",
+                left: 8,
+                bottom: 6,
+                right: 44,
+                color: theme.colors.foregroundMuted,
+                fontSize: 11,
+              }}
+            >
+              Some map tiles didn't load: {tileError}
+            </Text>
+          ) : null}
         </View>
       ) : null}
       <View style={{ padding: 10, gap: 6 }}>

@@ -7,6 +7,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollVie
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { funnelStages, intensity, percentages, pieSlices, trendChange, trendLabel, valueRange } from "../../shared/logic/chartMath";
 import { barChart, barChartHeight, gaugeBody, gaugeHeight, inkOn, lineChart, luminance, radarChart, radarChartHeight, scatterChart, sequentialColor, sparklineBody, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
+import { SYNTAX_DARK, SYNTAX_LIGHT, highlight, highlightLines, languageOf, type Token, type TokenKind } from "../../shared/logic/highlight";
 import { buildTree, defaultExpanded, diffLineKinds, stepStatus, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
@@ -262,6 +263,27 @@ function lineChartHeight(width: number): number {
 const domElement = React.createElement as unknown as (type: string, props: Record<string, unknown>) => React.ReactElement;
 
 /** The theme's chart colours: series in fixed order, light or dark steps by the surface, and the inks. */
+/** Syntax colours for this theme, light or dark by its surface as the charts decide. */
+function useSyntaxColors() {
+  const { theme } = useUiRuntime();
+  const surfaceLight = luminance(theme.colors.surface1);
+  const dark = surfaceLight !== null ? surfaceLight < 0.4 : (luminance(theme.colors.foreground) ?? 0) > 0.5;
+  return (kind: TokenKind) => (kind === "plain" ? theme.colors.foreground : (dark ? SYNTAX_DARK : SYNTAX_LIGHT)[kind]);
+}
+
+/** Coloured tokens as nested Text, so a line stays one selectable run. */
+function TokenText({ tokens, color }: { tokens: readonly Token[]; color: (kind: TokenKind) => string }) {
+  return (
+    <>
+      {tokens.map((token, index) => (
+        <Text key={index} style={{ color: color(token.kind), fontStyle: token.kind === "comment" ? "italic" : "normal" }}>
+          {token.text}
+        </Text>
+      ))}
+    </>
+  );
+}
+
 function useChartTheme() {
   const { theme } = useUiRuntime();
   // Dark by the surface; by the ink when the surface isn't a hex colour.
@@ -1028,7 +1050,6 @@ export function Steps({ props }: { props: Props }) {
                 backgroundColor: theme.colors.surface2,
                 alignItems: "center",
                 justifyContent: "center",
-                marginTop: 1,
               }}
             >
               {/* The status shows as a mark too, not only as colour. */}
@@ -1041,9 +1062,12 @@ export function Steps({ props }: { props: Props }) {
               )}
             </View>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text selectable style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-                {title}
-              </Text>
+              {/* As tall as the circle beside it, so a one-line title sits on its centre. */}
+              <View style={{ minHeight: 22, justifyContent: "center" }}>
+                <Text selectable style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+                  {title}
+                </Text>
+              </View>
               {detail ? (
                 <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
                   <InlineMarkdown text={detail} theme={theme} />
@@ -1360,6 +1384,8 @@ export function Code({ props }: { props: Props }) {
   const code = text(props.code);
   const language = optionalText(props.language);
   const wrap = language !== null && PROSE_LANGUAGES.has(language.toLowerCase());
+  const color = useSyntaxColors();
+  const tokens = useMemo(() => highlight(code, languageOf(language)), [code, language]);
   const codeText = (
     <Text
       selectable
@@ -1370,7 +1396,7 @@ export function Code({ props }: { props: Props }) {
         lineHeight: 18,
       }}
     >
-      {code}
+      <TokenText tokens={tokens} color={color} />
     </Text>
   );
 
@@ -1424,6 +1450,13 @@ export function Snippet({ props }: { props: Props }) {
   const { theme, openFile } = useUiRuntime();
   const filePath = text(props.path);
   const from = finiteNumber(props.from) ?? 1;
+  const color = useSyntaxColors();
+  const source = typeof props.code === "string" ? props.code : "";
+  // The language named, else the file's extension.
+  const tokenLines = useMemo(
+    () => highlightLines(source, languageOf(optionalText(props.language) ?? filePath)),
+    [source, props.language, filePath],
+  );
   // The file is read on the daemon: until it arrives `code` is null, and a failure comes as `error`.
   if (typeof props.error === "string") return <ErrorLine message={`${filePath}: ${props.error}`} />;
   if (props.code === null || props.code === undefined) {
@@ -1487,7 +1520,7 @@ export function Snippet({ props }: { props: Props }) {
                   fontSize: 12,
                 }}
               >
-                {line}
+                <TokenText tokens={tokenLines[idx] ?? [{ kind: "plain", text: line }]} color={color} />
               </Text>
             </View>
           ))}
