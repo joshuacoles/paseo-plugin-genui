@@ -78,26 +78,35 @@ export function agentStorageDir(agentId: string): string {
   return path.join("/tmp/opencode/genui-storage", safeId);
 }
 
-const cwdCache = new Map<string, { at: number; cwd: string | null }>();
-const CWD_CACHE_MS = 60_000;
+interface AgentPlace {
+  readonly cwd: string | null;
+  readonly workspaceId: string | null;
+}
 
-export async function resolveAgentCwd(paseo: PaseoApi, agentId: string): Promise<string | null> {
-  const cached = cwdCache.get(agentId);
-  if (cached !== undefined && Date.now() - cached.at < CWD_CACHE_MS) return cached.cwd;
+const placeCache = new Map<string, { at: number; place: AgentPlace }>();
+const PLACE_CACHE_MS = 60_000;
+
+/**
+ * Where an agent works: its folder and its workspace. A handle from `ref()` knows neither until
+ * something fetches the agent, so this refreshes when the handle has no snapshot yet.
+ */
+export async function resolveAgentPlace(paseo: PaseoApi, agentId: string): Promise<AgentPlace> {
+  const cached = placeCache.get(agentId);
+  if (cached !== undefined && Date.now() - cached.at < PLACE_CACHE_MS) return cached.place;
   try {
     const handle = paseo.agents.ref(agentId);
-    const current = handle.current();
-    if (current?.cwd) {
-      cwdCache.set(agentId, { at: Date.now(), cwd: current.cwd });
-      return current.cwd;
-    }
-    const refreshed = await handle.refresh();
-    const cwd = refreshed?.agent.cwd ?? null;
-    cwdCache.set(agentId, { at: Date.now(), cwd });
-    return cwd;
+    let agent = handle.current() as { cwd?: string | null; workspaceId?: string | null } | null;
+    if (!agent?.cwd || !agent.workspaceId) agent = (await handle.refresh())?.agent ?? agent;
+    const place = { cwd: agent?.cwd ?? null, workspaceId: agent?.workspaceId ?? null };
+    placeCache.set(agentId, { at: Date.now(), place });
+    return place;
   } catch {
-    return null;
+    return { cwd: null, workspaceId: null };
   }
+}
+
+export async function resolveAgentCwd(paseo: PaseoApi, agentId: string): Promise<string | null> {
+  return (await resolveAgentPlace(paseo, agentId)).cwd;
 }
 
 interface Attempt {
@@ -496,19 +505,16 @@ export type FileTarget =
 export async function resolveFileTarget(paseo: PaseoApi, agentId: string, requested: string): Promise<FileTarget> {
   const written = requested.trim();
   if (written === "") return { ok: false, error: "no path" };
-  const cwd = await resolveAgentCwd(paseo, agentId);
-  let workspaceId: string | null = null;
+  const { cwd, workspaceId } = await resolveAgentPlace(paseo, agentId);
   let root = cwd;
-  try {
-    const agent = paseo.agents.ref(agentId).current() as { workspaceId?: string } | null;
-    workspaceId = agent?.workspaceId ?? null;
-    if (workspaceId !== null) {
+  if (workspaceId !== null) {
+    try {
       const workspaces = await paseo.workspaces.list();
       const own = workspaces.entries.find((w) => w.id === workspaceId);
       if (own?.workspaceDirectory) root = own.workspaceDirectory;
+    } catch {
+      // Without the workspace the agent's folder anchors relative paths.
     }
-  } catch {
-    // Without the workspace the agent's folder anchors relative paths.
   }
 
   let absolute: string;

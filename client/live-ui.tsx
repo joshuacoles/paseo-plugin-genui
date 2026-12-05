@@ -549,8 +549,12 @@ export function TimelineBlockItem({
         toast.show(`${path} doesn't exist`, { variant: "error" });
         return true;
       }
-      if (openInPaseo === null || target.workspaceId === null) {
-        toast.show("Opening files from a card needs Paseo 0.19 or later", { variant: "warning" });
+      if (openInPaseo === null) {
+        toast.show("Opening files from a card needs the Paseo 0.19 app or later", { variant: "warning" });
+        return false;
+      }
+      if (target.workspaceId === null) {
+        toast.show(`Can't open ${path}: the daemon didn't report this agent's workspace`, { variant: "warning" });
         return false;
       }
       const opened =

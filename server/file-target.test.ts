@@ -17,7 +17,8 @@ afterAll(() => {
 let n = 0;
 function paseoIn(cwd: string) {
   const paseo = {
-    agents: { ref: () => ({ current: () => ({ cwd, workspaceId: "w1" }), refresh: async () => null }) },
+    // As the SDK's handles do: a fresh ref() knows nothing until refresh() fetches the agent.
+    agents: { ref: () => ({ current: () => null, refresh: async () => ({ agent: { cwd, workspaceId: "w1" } }) }) },
     workspaces: { list: async () => ({ entries: [{ id: "w1", workspaceDirectory: root }] }) },
   } as unknown as Parameters<typeof resolveFileTarget>[0];
   return { paseo, agentId: `agent-target-${Date.now()}-${n++}` };
