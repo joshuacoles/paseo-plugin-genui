@@ -418,7 +418,53 @@ export function Hotspots({ props }: { props: Props }) {
 
   return (
     <View style={{ gap: 8 }}>
-      {img.kind === "load" ? <LoadedImageView src={img.src} height={220} /> : null}
+      {img.kind === "invalid" ? <ErrorLine message={img.error} /> : null}
+      {img.kind === "load" ? (
+        <LoadedImageView
+          src={img.src}
+          height={220}
+          overlay={() =>
+            points.map((pt) => {
+              const isSelected = active === pt.number;
+              const size = isSelected ? 24 : 20;
+              return (
+                <Pressable
+                  key={pt.number}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${pt.number}: ${pt.title}`}
+                  onPress={() => setActive(pt.number)}
+                  hitSlop={8}
+                  style={{
+                    position: "absolute",
+                    left: `${pt.x}%`,
+                    top: `${pt.y}%`,
+                    width: size,
+                    height: size,
+                    marginLeft: -size / 2,
+                    marginTop: -size / 2,
+                    borderRadius: size / 2,
+                    backgroundColor: isSelected ? theme.colors.accent : theme.colors.surface0,
+                    borderWidth: 2,
+                    borderColor: isSelected ? theme.colors.surface0 : theme.colors.accent,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: isSelected ? theme.colors.accentForeground : theme.colors.foreground,
+                      fontSize: 11,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {pt.number}
+                  </Text>
+                </Pressable>
+              );
+            })
+          }
+        />
+      ) : null}
       <View style={{ gap: 6 }}>
         {points.map((pt) => {
           const isSelected = active === pt.number;

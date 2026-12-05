@@ -6,7 +6,7 @@ import { Image as RNImage, Platform, Pressable, StyleSheet, Text as RNText, View
 import { keyValuePairs } from "../../shared/logic/content-model";
 import { parseListRows } from "../../shared/logic/explain-logic";
 import { resolveIconName } from "../../shared/logic/icons";
-import { entityKind, imageRef, inlineFacts, sourceLinks } from "../../shared/logic/references-model";
+import { containRect, entityKind, imageRef, inlineFacts, sourceLinks } from "../../shared/logic/references-model";
 import { finiteNumber, isNode, list, optionalText, text, tone, type Props } from "../../shared/logic/values";
 import { InlineMarkdown, MarkdownText } from "../markdown";
 import { ErrorLine, RenderNode } from "../node-renderer";
@@ -243,16 +243,39 @@ export function LoadedImageView({
   alt,
   height = 200,
   zoomable = true,
+  overlay,
 }: {
   src: string;
   alt?: string | null;
   height?: number;
   /** Tapping opens the image full size; off where the image sits inside another tap target. */
   zoomable?: boolean;
+  /** Drawn over the picture itself (not its letterbox bands), sized to it: pins, marks. */
+  overlay?: (box: { width: number; height: number }) => React.ReactNode;
 }) {
   const { theme, loadImage } = useUiRuntime();
   const [state, setState] = useState<ImageUrl | null>(null);
   const [zoomed, setZoomed] = useState(false);
+  const [frameWidth, setFrameWidth] = useState(0);
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+  const url = state?.ok ? state.url : null;
+
+  useEffect(() => {
+    if (!overlay || url === null) return;
+    let live = true;
+    RNImage.getSize(
+      url,
+      (width, height) => {
+        if (live) setNatural({ width, height });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+    // Only the URL decides the image's size; a new overlay function each render doesn't.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, overlay !== undefined]);
 
   useEffect(() => {
     if (!loadImage || !src) return;
@@ -299,18 +322,29 @@ export function LoadedImageView({
     );
   }
 
+  const box = natural && frameWidth > 0 ? containRect({ width: frameWidth, height }, natural) : null;
   const picture = (frameHeight: number) => (
-    <RNImage
-      source={{ uri: state.url }}
-      accessibilityLabel={alt ?? src}
-      resizeMode="contain"
-      style={{
-        width: "100%",
-        height: frameHeight,
-        borderRadius: 8,
-        backgroundColor: theme.colors.surface2,
-      }}
-    />
+    <View onLayout={overlay ? (e) => setFrameWidth(e.nativeEvent.layout.width) : undefined}>
+      <RNImage
+        source={{ uri: state.url }}
+        accessibilityLabel={alt ?? src}
+        resizeMode="contain"
+        style={{
+          width: "100%",
+          height: frameHeight,
+          borderRadius: 8,
+          backgroundColor: theme.colors.surface2,
+        }}
+      />
+      {overlay && box ? (
+        <View
+          pointerEvents="box-none"
+          style={{ position: "absolute", left: box.left, top: box.top, width: box.width, height: box.height }}
+        >
+          {overlay({ width: box.width, height: box.height })}
+        </View>
+      ) : null}
+    </View>
   );
 
   return (

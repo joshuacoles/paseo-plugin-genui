@@ -199,3 +199,20 @@ export function hotspotPoints(items: readonly Value[]): {
   });
   return { points, problems };
 }
+
+/**
+ * Where an image drawn with resizeMode "contain" sits in its frame: scaled to fit whole, centred.
+ * Pins in % of the image go in this box, not the frame, or they drift into the letterbox bands.
+ */
+export function containRect(
+  frame: { readonly width: number; readonly height: number },
+  image: { readonly width: number; readonly height: number },
+): { left: number; top: number; width: number; height: number } {
+  if (frame.width <= 0 || frame.height <= 0 || image.width <= 0 || image.height <= 0) {
+    return { left: 0, top: 0, width: Math.max(0, frame.width), height: Math.max(0, frame.height) };
+  }
+  const scale = Math.min(frame.width / image.width, frame.height / image.height);
+  const width = image.width * scale;
+  const height = image.height * scale;
+  return { left: (frame.width - width) / 2, top: (frame.height - height) / 2, width, height };
+}
