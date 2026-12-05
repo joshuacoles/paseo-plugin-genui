@@ -281,6 +281,16 @@ export interface TestGroup {
 }
 
 /** Tests grouped by suite (else file), in order of first appearance. */
+const STATUS_ORDER: Readonly<Record<TestStatus, number>> = { failed: 0, skipped: 1, passed: 2 };
+
+/** Failures first, then skipped, then passes; each kept in report order. */
+export function failuresFirst(tests: readonly TestCase[]): TestCase[] {
+  return tests
+    .map((test, index) => ({ test, index }))
+    .sort((a, b) => STATUS_ORDER[a.test.status] - STATUS_ORDER[b.test.status] || a.index - b.index)
+    .map(({ test }) => test);
+}
+
 export function groupTests(tests: readonly TestCase[]): TestGroup[] {
   const groups = new Map<string, { label: string; file: string | null; tests: TestCase[] }>();
   for (const test of tests) {

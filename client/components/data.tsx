@@ -1199,7 +1199,8 @@ export function CalendarHeatmap({ props }: { props: Props }) {
       </View>
       <ScrollView horizontal>
         <View style={{ flexDirection: "row", gap: 3 }}>
-          {Array.from({ length: Math.min(53, layout.weeks) }, (_, w) => (
+          {/* A year at most: the latest 53 weeks, so the newest days are the ones kept. */}
+          {Array.from({ length: Math.min(53, layout.weeks) }, (_, i) => i + Math.max(0, layout.weeks - 53)).map((w) => (
             <View key={w} style={{ gap: 3 }}>
               {Array.from({ length: 7 }, (__, d) => {
                 const day = layout.start + w * 7 + d;

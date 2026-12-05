@@ -1,5 +1,5 @@
 import React, { Component, type ComponentClass, type ComponentType, type ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ComponentName } from "../shared/core/catalog";
 import { defineClass } from "../shared/core/define-class";
 import type { UiNode } from "../shared/core/types";
@@ -21,6 +21,33 @@ export function registerRenderers(
 ): void {
   renderersMap = map;
   buttonGroupComponent = buttonGroup;
+}
+
+/**
+ * The row under a list that shows only its first entries: how many are hidden, and a tap shows
+ * more. Lists that are cut short say so rather than drop entries silently.
+ */
+export function MoreRow({
+  hidden,
+  step,
+  onPress,
+  word = "more",
+}: {
+  hidden: number;
+  step: number;
+  onPress: () => void;
+  /** "more" below a list, "earlier" above a log's last lines. */
+  word?: string;
+}) {
+  const { theme } = useUiRuntime();
+  if (hidden <= 0) return null;
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={{ paddingVertical: 6, paddingHorizontal: 8 }}>
+      <Text style={{ color: theme.colors.accent, fontSize: 12 }}>
+        {hidden <= step ? `Show ${hidden} ${word}` : `Show ${step} ${word} (${hidden} hidden)`}
+      </Text>
+    </Pressable>
+  );
 }
 
 export function ErrorLine({ message }: { message: string }) {

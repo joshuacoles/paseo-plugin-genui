@@ -9,6 +9,7 @@ import {
   formatPercent as formatCovPercent,
   headline,
   percent as covPercent,
+  mostUncovered,
   rangeLabel,
   readCoverage,
 } from "../../shared/core/coverage";
@@ -36,7 +37,7 @@ import { readLogs, type LogLevel } from "../../shared/core/logs";
 import { formatAmount, formatMs, formatPercent as formatPerfPercent } from "../../shared/core/perf-units";
 import { formatElapsed, jobCountsText, readPipeline } from "../../shared/core/pipeline";
 import { readTrace, sourcePath } from "../../shared/core/stack-trace";
-import { countsText, formatDuration, readTestRun } from "../../shared/core/test-results";
+import { countsText, failuresFirst, formatDuration, readTestRun } from "../../shared/core/test-results";
 import { findNode, readTreemap, trail, visibleChildren } from "../../shared/core/treemap";
 import { readWaterfall } from "../../shared/core/waterfall";
 import {
@@ -47,11 +48,13 @@ import {
   visibleRows as visibleJsonRows,
 } from "../../shared/logic/json-logic";
 import { finiteNumber, optionalText, text, type Props, type Tone } from "../../shared/logic/values";
-import { ErrorLine } from "../node-renderer";
+import { ErrorLine, MoreRow } from "../node-renderer";
 import { propsKey, toneColor, usePersistedState, useUiRuntime } from "../runtime";
 import { Code, Diff } from "./data";
 import { useItemFeedback } from "./feedback";
 import { CheckBox } from "./inputs";
+
+const LOG_LINES_SHOWN = 150;
 
 export function Logs({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
@@ -61,19 +64,24 @@ export function Logs({ props }: { props: Props }) {
   const [query, setQuery] = useState("");
   const [levelFilter, setLevelFilter] = useState<LogLevel | "all">("all");
 
-  if (!parsed.ok) return <ErrorLine message={parsed.error} />;
-  const { output } = parsed;
-
+  const [tail, setTail] = useState(LOG_LINES_SHOWN);
+  const allLines = parsed.ok ? parsed.output.lines : null;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return output.lines.filter((line) => {
-      if (levelFilter !== "all" && line.level !== levelFilter) return false;
+    return (allLines ?? []).filter((line) => {
+      // "error" includes fatal lines: a filter for errors that hid the crash would mislead.
+      if (levelFilter === "error" ? line.level !== "error" && line.level !== "fatal" : levelFilter !== "all" && line.level !== levelFilter)
+        return false;
       if (q && !line.text.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [output.lines, levelFilter, query]);
+  }, [allLines, levelFilter, query]);
 
-  const shown = filtered.slice(-150);
+  if (!parsed.ok) return <ErrorLine message={parsed.error} />;
+  const { output } = parsed;
+  // The end of a log is where it failed: keep the last lines, and say how many came before.
+  const shown = filtered.slice(-tail);
+  const earlier = filtered.length - shown.length;
 
   return (
     <View
@@ -157,6 +165,9 @@ export function Logs({ props }: { props: Props }) {
           }}
         />
       </View>
+      {earlier > 0 ? (
+        <MoreRow hidden={earlier} step={LOG_LINES_SHOWN} word="earlier" onPress={() => setTail((n) => n + LOG_LINES_SHOWN)} />
+      ) : null}
       <ScrollView horizontal>
         <View style={{ padding: 10, gap: 2 }}>
           {shown.map((line) => {
@@ -671,11 +682,16 @@ function FindingFix({ item }: { item: Finding }) {
   );
 }
 
+const COVERAGE_SHOWN = 25;
+
 export function Coverage({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
   const parsed = useMemo(() => readCoverage(props.report), [props.report]);
+  const [shown, setShown] = useState(COVERAGE_SHOWN);
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { report } = parsed;
+  // The files with the most uncovered lines first: the ones worth looking at.
+  const files = mostUncovered(report.files, report.unit);
   const totalRatio = headline(report.total, report.unit);
   const totalPct = covPercent(totalRatio);
 
@@ -705,9 +721,10 @@ export function Coverage({ props }: { props: Props }) {
           overflow: "hidden",
         }}
       >
-        {report.files.slice(0, 25).map((file, idx) => {
+        {files.slice(0, shown).map((file, idx) => {
           const ratio = headline(file, report.unit);
-          const pct = covPercent(ratio) ?? 0;
+          // A file with no lines (types only) has no percentage, not 0 %.
+          const pct = covPercent(ratio);
           return (
             <View
               key={file.path}
@@ -723,8 +740,14 @@ export function Coverage({ props }: { props: Props }) {
                 <Text style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12, flex: 1 }}>
                   {file.path}
                 </Text>
-                <Text style={{ color: toneColor(theme, coverageTone(pct)), fontSize: 12, fontWeight: "600" }}>
-                  {formatCovPercent(pct)}
+                <Text
+                  style={{
+                    color: pct === null ? theme.colors.foregroundMuted : toneColor(theme, coverageTone(pct)),
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  {pct === null ? "no lines" : formatCovPercent(pct)}
                 </Text>
               </View>
               {file.uncovered && file.uncovered.length > 0 ? (
@@ -735,6 +758,7 @@ export function Coverage({ props }: { props: Props }) {
             </View>
           );
         })}
+        <MoreRow hidden={files.length - shown} step={COVERAGE_SHOWN} onPress={() => setShown((n) => n + COVERAGE_SHOWN)} />
       </View>
     </View>
   );
@@ -1142,12 +1166,17 @@ export function Treemap({ props }: { props: Props }) {
   );
 }
 
+const TESTS_SHOWN = 30;
+
 export function Tests({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
   const parsed = useMemo(() => readTestRun(props.results), [props.results]);
   const title = optionalText(props.title);
+  const [shown, setShown] = useState(TESTS_SHOWN);
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { run } = parsed;
+  // Failures first, so the one that matters is never behind the first screenful of passes.
+  const ordered = failuresFirst(run.tests);
 
   return (
     <View
@@ -1170,7 +1199,7 @@ export function Tests({ props }: { props: Props }) {
         </Text>
       </View>
       <View style={{ gap: 4 }}>
-        {run.tests.slice(0, 30).map((tc, idx) => {
+        {ordered.slice(0, shown).map((tc, idx) => {
           const color =
             tc.status === "passed"
               ? theme.colors.statusSuccess
@@ -1211,10 +1240,13 @@ export function Tests({ props }: { props: Props }) {
             </View>
           );
         })}
+        <MoreRow hidden={ordered.length - shown} step={TESTS_SHOWN} onPress={() => setShown((n) => n + TESTS_SHOWN)} />
       </View>
     </View>
   );
 }
+
+const JSON_ROWS_SHOWN = 80;
 
 export function Json({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
@@ -1228,9 +1260,12 @@ export function Json({ props }: { props: Props }) {
     (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null),
   );
   const openSet = useMemo(() => new Set(["$", ...openIds]), [openIds]);
+  // How many children each node shows; its "… N more" row pages in the next CHILD_PAGE.
+  const [pages, setPages] = useState<Readonly<Record<string, number>>>({});
+  const [rowLimit, setRowLimit] = useState(JSON_ROWS_SHOWN);
   const rows = useMemo(
-    () => visibleJsonRows(root, (id) => openSet.has(id), () => CHILD_PAGE),
-    [root, openSet],
+    () => visibleJsonRows(root, (id) => openSet.has(id), (id) => pages[id] ?? CHILD_PAGE),
+    [root, openSet, pages],
   );
 
   return (
@@ -1269,19 +1304,19 @@ export function Json({ props }: { props: Props }) {
         </Pressable>
       </View>
       <View style={{ paddingVertical: 6 }}>
-        {rows.slice(0, 80).map((row) => {
+        {rows.slice(0, rowLimit).map((row) => {
           if (row.type === "more") {
+            const parent = row.parent;
             return (
-              <Text
+              <Pressable
                 key={row.id}
-                style={{
-                  paddingLeft: 10 + row.depth * 14,
-                  color: theme.colors.foregroundMuted,
-                  fontSize: 11.5,
-                }}
+                accessibilityRole="button"
+                onPress={() => setPages((p) => ({ ...p, [parent]: row.shown + CHILD_PAGE }))}
               >
-                … {row.remaining} more
-              </Text>
+                <Text style={{ paddingLeft: 10 + row.depth * 14, color: theme.colors.accent, fontSize: 11.5 }}>
+                  … {row.remaining} more
+                </Text>
+              </Pressable>
             );
           }
           const expandable = row.children > 0;
@@ -1328,6 +1363,7 @@ export function Json({ props }: { props: Props }) {
             </Pressable>
           );
         })}
+        <MoreRow hidden={rows.length - rowLimit} step={JSON_ROWS_SHOWN} onPress={() => setRowLimit((n) => n + JSON_ROWS_SHOWN)} />
       </View>
     </View>
   );
