@@ -609,7 +609,7 @@ export const COMPONENTS = {
   Environments: {
     group: "Manage",
     params: [],
-    summary: "this project's worktrees: branch, threads, changes, PR",
+    summary: "this project's worktrees: branch, folder, thread counts",
   },
   // Evidence: what is actually proven, running, or heard, as opposed to what
   // an agent says. Grounded in the user's own BB history (acceptance claims
@@ -623,13 +623,13 @@ export const COMPONENTS = {
   Compare: {
     group: "Evidence",
     params: [{ name: "images", kind: "list" }],
-    summary: "a visual difference vs a reference or before/after: [src | {src, label?}], reference first; wipe, blink, pixel diff",
+    summary: "a visual difference vs a reference or before/after: [src | {src, label?}], reference first; side by side",
   },
   Transcript: {
     group: "Evidence",
     params: [{ name: "tracks", kind: "any" }, { name: "audio", kind: "string", optional: true }],
     summary:
-      "transcription or speaker errors: [{name, words: [{text, start, end, speaker?}]} | {name, text}], the first is the reference; WER; a word seeks the audio",
+      "transcription or speaker errors: [{name, words: [{text, start, end, speaker?}]} | {name, text}], the first is the reference; WER per track; audio plays",
   },
   Provenance: {
     group: "Evidence",

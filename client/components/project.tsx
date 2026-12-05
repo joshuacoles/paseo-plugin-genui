@@ -1,8 +1,9 @@
+import { openExternalUrl } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/react-native";
 import { ExternalLink } from "@getpaseo/plugin/client/ui";
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { acceptanceVerdict, checkLabel, readAcceptance, verdictLine } from "../../shared/core/acceptance";
+import { acceptanceVerdict, checkLabel, readAcceptance, verdictLine, type Evidence } from "../../shared/core/acceptance";
 import { readCompare } from "../../shared/core/compare";
 import {
   ATTENTION_LABEL,
@@ -710,7 +711,7 @@ export function Environments() {
 }
 
 export function Acceptance({ props }: { props: Props }) {
-  const { theme } = useUiRuntime();
+  const { theme, openFile } = useUiRuntime();
   const parsed = useMemo(
     () => readAcceptance(props.criteria, props.columns),
     [props.criteria, props.columns],
@@ -721,6 +722,9 @@ export function Acceptance({ props }: { props: Props }) {
 
   return (
     <View style={{ gap: 8 }}>
+      {report.title ? (
+        <Text style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>{report.title}</Text>
+      ) : null}
       <View
         style={{
           padding: 10,
@@ -756,6 +760,15 @@ export function Acceptance({ props }: { props: Props }) {
             <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
               {crit.name}
             </Text>
+            {crit.detail ? (
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{crit.detail}</Text>
+            ) : null}
+            {crit.stated !== null ? (
+              // The row says one thing and its own cells another: show the disagreement.
+              <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>
+                Marked {crit.stated}, but its checks say {crit.own.status}
+              </Text>
+            ) : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {(crit.cells ?? [crit.own]).map((chk, cIdx) => {
                 const color =
@@ -774,11 +787,63 @@ export function Acceptance({ props }: { props: Props }) {
                 );
               })}
             </View>
+            {(crit.cells ?? [crit.own]).map((chk, cIdx) =>
+              chk.note || chk.evidence.length > 0 ? (
+                <View key={`proof:${cIdx}`} style={{ gap: 3 }}>
+                  {chk.note ? (
+                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+                      {crit.cells && report.columns[cIdx] ? `${report.columns[cIdx]}: ` : ""}
+                      {chk.note}
+                    </Text>
+                  ) : null}
+                  {chk.evidence.map((ev, eIdx) => (
+                    <EvidenceLine key={eIdx} evidence={ev} openFile={openFile} />
+                  ))}
+                </View>
+              ) : null,
+            )}
           </View>
         ))}
       </View>
     </View>
   );
+}
+
+/** What a check points at, as proof: a file opens at its line, a page in the browser, an image shows. */
+function EvidenceLine({
+  evidence,
+  openFile,
+}: {
+  evidence: Evidence;
+  openFile: ((path: string, line?: number) => boolean | Promise<boolean>) | null;
+}) {
+  const { theme } = useUiRuntime();
+  const style = { color: theme.colors.accent, fontSize: 11.5, fontFamily: "monospace" } as const;
+  switch (evidence.kind) {
+    case "file":
+      return (
+        <Pressable onPress={() => void openFile?.(evidence.path, evidence.line ?? undefined)}>
+          <Text style={style}>
+            {evidence.label ?? `${evidence.path}${evidence.line !== null ? `:${evidence.line}` : ""}`}
+          </Text>
+        </Pressable>
+      );
+    case "url":
+      return (
+        <Pressable onPress={() => void openExternalUrl(evidence.url)}>
+          <Text style={style}>{evidence.label ?? evidence.url}</Text>
+        </Pressable>
+      );
+    case "image":
+      return <LoadedImageView src={evidence.src} alt={evidence.label} height={140} />;
+    case "text":
+      return (
+        <Text selectable style={{ color: theme.colors.foregroundMuted, fontSize: 11.5, fontFamily: "monospace" }}>
+          {evidence.label ? `${evidence.label}: ` : ""}
+          {evidence.text}
+        </Text>
+      );
+  }
 }
 
 export function Compare({ props }: { props: Props }) {
