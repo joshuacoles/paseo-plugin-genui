@@ -33,20 +33,14 @@ export default function contribute(client: PluginClientContext) {
 
   const removeQueuePills = registerQueuePills(client);
 
-  // Paseo 0.19 lets a plugin open its own panels, the file viewer among them. Older apps lack
-  // workspaceLayout, so file references there report that rather than open.
-  const workspaceLayout = (
-    client as unknown as {
-      workspaceLayout?: (workspaceId: string) => {
-        open(target: { panelId: string; params?: Readonly<Record<string, string | number>> }): unknown;
-      };
-    }
-  ).workspaceLayout;
+  // Paseo 0.19 lets a plugin open its own panels, the file viewer among them. The types say
+  // workspaceLayout is always there, but apps before 0.19 lack it, so file references there say so
+  // rather than open.
   const openInPaseo: PaseoFileOpener | null =
-    typeof workspaceLayout === "function"
+    typeof client.workspaceLayout === "function"
       ? (workspaceId, target) => {
           try {
-            workspaceLayout.call(client, workspaceId).open(target);
+            client.workspaceLayout(workspaceId).open(target);
             return true;
           } catch (cause) {
             return cause instanceof Error ? cause.message : String(cause);

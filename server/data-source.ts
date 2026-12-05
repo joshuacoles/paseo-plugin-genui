@@ -95,7 +95,7 @@ export async function resolveAgentPlace(paseo: PaseoApi, agentId: string): Promi
   if (cached !== undefined && Date.now() - cached.at < PLACE_CACHE_MS) return cached.place;
   try {
     const handle = paseo.agents.ref(agentId);
-    let agent = handle.current() as { cwd?: string | null; workspaceId?: string | null } | null;
+    let agent = handle.current();
     if (!agent?.cwd || !agent.workspaceId) agent = (await handle.refresh())?.agent ?? agent;
     const place = { cwd: agent?.cwd ?? null, workspaceId: agent?.workspaceId ?? null };
     placeCache.set(agentId, { at: Date.now(), place });

@@ -9,7 +9,7 @@ Where the `joshuacoles` customisation of paseo-plugin-genui stands, and what to 
 - **Work happens in a worktree branch** (this one: `findings-show-parsed` in `~/.paseo/worktrees/3rzp68f8/naive-lynx`). It reaches `joshuacoles` only through the ship script.
 - **Shipping**: commit, then `npm run ship:local`. It refuses uncommitted work, runs `tsc --noEmit` and the whole vitest suite, checks the plugin checkout is clean and can fast-forward, fast-forwards it, reloads the plugin and waits for "Plugin ready". If it prints `SHIP STOPPED`, fix the cause and run it again. Don't chain test, commit and ship by hand.
 - **Pushing to the fork** is a separate step, and only when asked: `git -C ~/checkouts/paseo-plugin-genui push origin joshuacoles`.
-- **Versions**: the Paseo app is on 0.19.0; the daemon is on **0.18.2**, waiting until the other agents finish. genui still builds against plugin SDK 0.14 types and requires `paseo >= 0.14.0`; 0.19 APIs are reached through feature detection and casts.
+- **Versions**: the Paseo app and daemon are on 0.19.x. genui builds against plugin SDK 0.19.1 types but still declares `paseo >= 0.14.0`; `workspaceLayout` is feature-detected at runtime so older apps get a toast instead of a crash.
 
 ## State of the branch
 
@@ -44,7 +44,7 @@ What was built (`a109ba1`):
    - files outside the workspace (whether `paseo/file` reads them);
    - `lineStart` being honoured;
    - the toast when the app is on 0.19 but the daemon on 0.18. Today a 0.18 daemon probably makes `open()` throw or do nothing; if so, say "needs Paseo 0.19 on the server" in the toast.
-4. Once both run 0.19, consider raising genui's devDependency `@getpaseo/plugin` to 0.19.x so `useWorkspaceLayout` / `workspaceLayout` are typed instead of cast, and decide whether to raise `requirements.paseo`.
+4. Done: the devDependency is on `@getpaseo/plugin` 0.19.1 and the casts are gone. Still open: whether to raise `requirements.paseo`.
 
 ## Parked work
 

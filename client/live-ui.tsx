@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { openExternalUrl, usePaseo, useRpc, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { openExternalUrl, usePaseo, useRpc, type PluginPanelTarget, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import { Icon, copyText, useRevealedText, useToast } from "@getpaseo/plugin/client/react-native";
 import { Markdown } from "@getpaseo/plugin/client/ui";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -502,10 +502,7 @@ export function SpecBlockView({
  * Opens one of Paseo's panels in a workspace (Paseo 0.19's workspaceLayout): true when it did,
  * else why not.
  */
-export type PaseoFileOpener = (
-  workspaceId: string,
-  target: { panelId: string; params?: Readonly<Record<string, string | number>> },
-) => true | string;
+export type PaseoFileOpener = (workspaceId: string, target: PluginPanelTarget) => true | string;
 
 export function TimelineBlockItem({
   agentId,
