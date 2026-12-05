@@ -442,11 +442,20 @@ export function Plan({ props }: { props: Props }) {
 }
 
 export function Decision({ props }: { props: Props }) {
-  const { theme, run } = useUiRuntime();
+  const { theme, run, answer, superseded } = useUiRuntime();
   const feedback = useItemFeedback(`decision:${propsKey(props.options)}`, { comments: props.comments === true, editable: false });
   const parsed = readDecision(props.options, props.criteria);
   const criteria = parsed.ok ? parsed.model.criteria : [];
   // Hooks before the early return: while the reply streams, the criteria may not parse yet.
+  // The message this Decision sent: once it is the block's answer, the choice is made.
+  const [sent, setSent] = usePersistedState<{ index: number; text: string } | null>(
+    `decision-sent:${propsKey(props.options)}`,
+    null,
+    (v) =>
+      typeof v === "object" && v !== null && typeof (v as { index?: unknown }).index === "number" && typeof (v as { text?: unknown }).text === "string"
+        ? (v as { index: number; text: string })
+        : null,
+  );
   const [storedWeights, setWeights] = usePersistedState<number[]>(
     `decision:${propsKey(props)}`,
     criteria.map((c) => c.weight),
@@ -456,6 +465,8 @@ export function Decision({ props }: { props: Props }) {
   const { model } = parsed;
   // One weight per criterion, whatever was stored: a missing weight would rank as 0.
   const weights = model.criteria.map((c, i) => storedWeights[i] ?? c.weight);
+  const chosen = sent !== null && answer === sent.text ? sent.index : null;
+  const locked = chosen !== null || superseded;
 
   const ranked = rankOptions(model, weights);
   const step = weightStep(weights);
@@ -543,34 +554,45 @@ export function Decision({ props }: { props: Props }) {
                   − {opt.cons.join(" · ")}
                 </Text>
               ) : null}
-              <Pressable
-                onPress={() => {
-                  const msg = decisionMessage(model, entry.index, weights);
-                  void run([{ kind: "action", type: "send", text: msg }]);
-                }}
-                style={{
-                  alignSelf: "flex-start",
-                  paddingHorizontal: 10,
-                  paddingVertical: 5,
-                  borderRadius: 6,
-                  backgroundColor: isLeader ? theme.colors.accent : theme.colors.surface1,
-                }}
-              >
-                <Text
+              {chosen === entry.index ? (
+                <Text style={{ color: theme.colors.statusSuccess, fontSize: 12, fontWeight: "600" }}>Chosen</Text>
+              ) : locked ? null : (
+                <Pressable
+                  onPress={() => {
+                    const msg = decisionMessage(model, entry.index, weights);
+                    setSent({ index: entry.index, text: msg });
+                    void run([{ kind: "action", type: "send", text: msg }]);
+                  }}
                   style={{
-                    color: isLeader ? theme.colors.accentForeground : theme.colors.foreground,
-                    fontSize: 12,
-                    fontWeight: "600",
+                    alignSelf: "flex-start",
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    borderRadius: 6,
+                    backgroundColor: isLeader ? theme.colors.accent : theme.colors.surface1,
                   }}
                 >
-                  Go with {opt.name}
-                </Text>
-              </Pressable>
+                  <Text
+                    style={{
+                      color: isLeader ? theme.colors.accentForeground : theme.colors.foreground,
+                      fontSize: 12,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Go with {opt.name}
+                  </Text>
+                </Pressable>
+              )}
               {feedback.controls(entry.index, `option "${opt.name}"`, {})}
             </View>
           );
         })}
       </View>
+      {/* What the parser had to guess or drop: a score of "4/5" isn't silently a 0. */}
+      {model.issues.map((issue, idx) => (
+        <Text key={idx} style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>
+          {issue}
+        </Text>
+      ))}
     </View>
   );
 }
