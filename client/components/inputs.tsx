@@ -20,6 +20,8 @@ import {
   addItem,
   itemText,
   radioOptions,
+  sliderTicks,
+  sliderValueAt,
   stepBy,
   stepperValue,
   stepRange,
@@ -63,6 +65,8 @@ function FieldLabel({ label, value }: { label: string | null; value?: string }) 
 
 export function Slider({ props }: { props: Props }) {
   const { theme, setValue } = useUiRuntime();
+  // The track's width on screen, so a tap lands on the value under the finger.
+  const [trackWidth, setTrackWidth] = useState(0);
   const binding = isBinding(props.value) ? props.value : null;
   if (!binding) return <ErrorLine message="Slider expects a $state binding" />;
   const min = finiteNumber(props.min) ?? 0;
@@ -74,11 +78,7 @@ export function Slider({ props }: { props: Props }) {
   const pct = Math.min(100, Math.max(0, ((current - min) / span) * 100));
   const range = stepRange(min, max, step);
 
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-    const raw = min + t * span;
-    const snapped = Math.round((raw - min) / step) * step + min;
-    return Math.min(max, Math.max(min, Number(snapped.toFixed(6))));
-  });
+  const ticks = sliderTicks(min, max, step);
 
   return (
     <View style={{ gap: 6 }}>
@@ -108,12 +108,12 @@ export function Slider({ props }: { props: Props }) {
             backgroundColor: theme.colors.surface2,
             overflow: "hidden",
           }}
+          hitSlop={{ top: 10, bottom: 10 }}
+          onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
           onPress={(e) => {
             const locX = (e.nativeEvent as { locationX?: number }).locationX;
-            if (typeof locX === "number" && locX >= 0) {
-              const ratio = Math.min(1, Math.max(0, locX / 200));
-              const next = Math.round(((min + ratio * span) - min) / step) * step + min;
-              setValue(binding.name, Math.min(max, Math.max(min, Number(next.toFixed(6)))));
+            if (typeof locX === "number" && locX >= 0 && trackWidth > 0) {
+              setValue(binding.name, sliderValueAt(locX / trackWidth, min, max, step));
             }
           }}
         >

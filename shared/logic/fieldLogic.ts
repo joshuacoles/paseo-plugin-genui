@@ -57,6 +57,24 @@ export function stepBy(value: number, count: number, range: StepRange): number {
   return Number.isFinite(moved) ? moved : value;
 }
 
+/** The step nearest `ratio` (0 to 1) of the way from min to max, kept inside them. */
+export function sliderValueAt(ratio: number, min: number, max: number, step: number): number {
+  const range: StepRange = { min, max, step };
+  const raw = min + Math.min(1, Math.max(0, ratio)) * (max - min);
+  const snapped = min + Math.round((raw - min) / step) * step;
+  return clampToRange(Number(snapped.toFixed(stepPrecision(snapped, range))), range);
+}
+
+/**
+ * The labels under a Slider: min and max as they are, and up to three on the step grid between,
+ * without repeats. min 0, max 10, step 3 gives 0, 3, 6, 10, not 0, 3, 6, 6, 9.
+ */
+export function sliderTicks(min: number, max: number, step: number): number[] {
+  if (max <= min) return [min];
+  const inner = [0.25, 0.5, 0.75].map((t) => sliderValueAt(t, min, max, step)).filter((v) => v > min && v < max);
+  return [...new Set([min, ...inner, max])];
+}
+
 /** What the Stepper shows and steps from: the bound state, else min, else 0, inside the range. */
 export function stepperValue(state: Value | undefined, range: StepRange): number {
   return clampToRange(finiteNumber(state) ?? range.min ?? 0, range);
