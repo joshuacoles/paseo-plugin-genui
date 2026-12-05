@@ -152,7 +152,17 @@ export function Tabs({ props }: { props: Props }) {
           })}
         </View>
       </ScrollView>
-      {activeChild ? <RenderNode node={activeChild} /> : null}
+      {activeChild ? (
+        <RenderNode node={activeChild} />
+      ) : (
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>Nothing in this tab</Text>
+      )}
+      {children.length > labels.length ? (
+        // Panels past the last label have no tab to open them by.
+        <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>
+          {children.length - labels.length} more {children.length - labels.length === 1 ? "panel has" : "panels have"} no tab label
+        </Text>
+      ) : null}
     </View>
   );
 }

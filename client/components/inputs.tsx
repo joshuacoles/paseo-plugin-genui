@@ -12,6 +12,7 @@ import {
   sameColor,
   setCell,
   swatchColors,
+  isCssColor,
   tableColumns,
   tableRows,
   togglePick,
@@ -697,7 +698,7 @@ export function OptionCards({ props }: { props: Props }) {
 export function Swatches({ props }: { props: Props }) {
   const { theme, setValue } = useUiRuntime();
   const binding = isBinding(props.value) ? props.value : null;
-  const parsed = swatchColors(props.colors, (c) => /^#([0-9a-f]{3,8})$|^(rgb|hsl|oklch|[a-z]+)$/i.test(c));
+  const parsed = swatchColors(props.colors, isCssColor);
   if (!parsed) return <ErrorLine message="Swatches expects a list of colors" />;
   const label = optionalText(props.label);
 
@@ -742,6 +743,9 @@ export function Swatches({ props }: { props: Props }) {
           );
         })}
       </View>
+      {parsed.invalid.length > 0 ? (
+        <ErrorLine message={`Not colours: ${parsed.invalid.join(", ")}`} />
+      ) : null}
     </View>
   );
 }

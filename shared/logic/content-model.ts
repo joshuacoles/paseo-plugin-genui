@@ -225,3 +225,53 @@ export function visibleRows(roots: readonly TreeItem[], isOpen: (id: string) => 
   walk(roots, 0, null);
   return rows;
 }
+
+export type DiffLineKind = "header" | "hunk" | "added" | "removed" | "context";
+
+/**
+ * What each line of a unified diff is. `---` and `+++` are file headers only before a file's
+ * first hunk; inside one they are a removed `-- comment` or an added `++i`.
+ */
+export function diffLineKinds(lines: readonly string[]): DiffLineKind[] {
+  let inHunk = false;
+  return lines.map((line) => {
+    if (line.startsWith("@@")) {
+      inHunk = true;
+      return "hunk";
+    }
+    if (line.startsWith("diff --git ")) {
+      inHunk = false;
+      return "header";
+    }
+    if (!inHunk && (line.startsWith("---") || line.startsWith("+++"))) return "header";
+    if (line.startsWith("+")) return "added";
+    if (line.startsWith("-")) return "removed";
+    return "context";
+  });
+}
+
+export type StepStatus = "done" | "current" | "blocked" | "pending";
+
+const STEP_STATUSES: Readonly<Record<string, StepStatus>> = {
+  done: "done",
+  complete: "done",
+  completed: "done",
+  finished: "done",
+  passed: "done",
+  current: "current",
+  active: "current",
+  "in progress": "current",
+  "in-progress": "current",
+  in_progress: "current",
+  doing: "current",
+  running: "current",
+  blocked: "blocked",
+  failed: "blocked",
+  error: "blocked",
+  stuck: "blocked",
+};
+
+/** A step's status as written ("Done", "in_progress", "failed"); anything else is pending. */
+export function stepStatus(value: string): StepStatus {
+  return STEP_STATUSES[value.trim().toLowerCase()] ?? "pending";
+}

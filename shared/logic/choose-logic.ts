@@ -194,3 +194,14 @@ export function followUpPrompts(prompts: Value | undefined): string[] {
   }
   return out;
 }
+
+/**
+ * A colour as CSS writes it: #rgb, #rgba, #rrggbb or #rrggbbaa; rgb(), hsl(), oklch() and the
+ * other colour functions; or a name like "teal". Not "#12345", not a bare "rgb".
+ */
+export function isCssColor(value: string): boolean {
+  const color = value.trim();
+  if (/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) return true;
+  if (/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*[^()]+\)$/i.test(color)) return true;
+  return /^[a-z]+$/i.test(color) && !/^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)$/i.test(color);
+}

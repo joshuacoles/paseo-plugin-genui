@@ -7,7 +7,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View, type ScrollVie
 import { calendarLayout, calendarStats, dayLabel, readDays } from "../../shared/logic/calendarMath";
 import { funnelStages, intensity, percentages, pieSlices, trendChange, trendLabel, valueRange } from "../../shared/logic/chartMath";
 import { barChart, barChartHeight, gaugeBody, gaugeHeight, inkOn, lineChart, luminance, radarChart, radarChartHeight, scatterChart, sequentialColor, sparklineBody, rectSvg, SERIES_DARK, SERIES_LIGHT, squareSvg, type ChartRender, type Readout } from "../../shared/logic/svg-chart";
-import { buildTree, defaultExpanded, timelineEntries, visibleRows } from "../../shared/logic/content-model";
+import { buildTree, defaultExpanded, diffLineKinds, stepStatus, timelineEntries, visibleRows } from "../../shared/logic/content-model";
 import {
   addMonths,
   dayKey,
@@ -1007,7 +1007,7 @@ export function Steps({ props }: { props: Props }) {
         const obj = asRecord(item) ?? { title: text(item) };
         const original = { title: text(obj.title ?? obj.label), detail: optionalText(obj.detail) ?? "" };
         const { title, detail } = feedback.fields(idx, original);
-        const status = text(obj.status);
+        const status = stepStatus(text(obj.status));
         const color =
           status === "done"
             ? theme.colors.statusSuccess
@@ -1031,7 +1031,14 @@ export function Steps({ props }: { props: Props }) {
                 marginTop: 1,
               }}
             >
-              <Text style={{ color, fontSize: 11, fontWeight: "700" }}>{idx + 1}</Text>
+              {/* The status shows as a mark too, not only as colour. */}
+              {status === "done" ? (
+                <Icon name="Check" size={12} color={color} />
+              ) : status === "blocked" ? (
+                <Icon name="X" size={12} color={color} />
+              ) : (
+                <Text style={{ color, fontSize: 11, fontWeight: "700" }}>{idx + 1}</Text>
+              )}
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <Text selectable style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
@@ -1494,6 +1501,7 @@ export function Diff({ props }: { props: Props }) {
   const { theme } = useUiRuntime();
   const patch = text(props.patch);
   const lines = patch.split("\n");
+  const kinds = diffLineKinds(lines);
 
   return (
     <View
@@ -1508,16 +1516,17 @@ export function Diff({ props }: { props: Props }) {
       <ScrollView horizontal>
         <View style={{ paddingVertical: 8, minWidth: "100%" }}>
           {lines.map((line, idx) => {
-            const added = line.startsWith("+") && !line.startsWith("+++");
-            const removed = line.startsWith("-") && !line.startsWith("---");
-            const hunk = line.startsWith("@@");
-            const color = added
-              ? theme.colors.statusSuccess
-              : removed
-                ? theme.colors.statusDanger
-                : hunk
-                  ? theme.colors.accent
-                  : theme.colors.foreground;
+            const kind = kinds[idx];
+            const color =
+              kind === "added"
+                ? theme.colors.statusSuccess
+                : kind === "removed"
+                  ? theme.colors.statusDanger
+                  : kind === "hunk"
+                    ? theme.colors.accent
+                    : kind === "header"
+                      ? theme.colors.foregroundMuted
+                      : theme.colors.foreground;
             return (
               <View
                 key={idx}
