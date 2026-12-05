@@ -28,12 +28,12 @@ import {
   type PullRequestResult,
   type ThreadsResult,
 } from "../../shared/core/project";
-import { chainSummary, mismatchText, readProvenance } from "../../shared/core/provenance";
+import { chainSummary, readProvenance } from "../../shared/core/provenance";
 import { analyse, countsText as werCountsText, formatWer, readTracks } from "../../shared/core/transcript";
 import { optionalText, type Props, type Tone } from "../../shared/logic/values";
 import { useProjectRpc } from "../loaders";
 import { ErrorLine } from "../node-renderer";
-import { toneColor, useUiRuntime } from "../runtime";
+import { toneColor, toneMutedColor, useUiRuntime } from "../runtime";
 import { LoadedImageView } from "./content";
 import { Diff } from "./data";
 import { GraphCanvas, graphWidth, type GraphCommit, type GraphMetrics } from "./graph-canvas";
@@ -881,25 +881,27 @@ export function Provenance({ props }: { props: Props }) {
 
   return (
     <View style={{ gap: 8 }}>
-      <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
-        {chainSummary(provenance)}
-      </Text>
-      {provenance.mismatches.map((m, idx) => (
-        <View
-          key={idx}
-          style={{
-            padding: 8,
-            borderRadius: 6,
-            backgroundColor: theme.colors.surface2,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: theme.colors.statusDanger,
-          }}
-        >
-          <Text style={{ color: theme.colors.statusDanger, fontSize: 12 }}>
-            {mismatchText(provenance.stages, m)}
+      {/* The verdict first: whether what's live is what was expected, and why not. */}
+      <View
+        style={{
+          padding: 10,
+          borderRadius: 8,
+          gap: 4,
+          backgroundColor: theme.colors.surface2,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: provenance.verdict.tone === "neutral" ? theme.colors.border : toneColor(theme, provenance.verdict.tone),
+        }}
+      >
+        <Text style={{ color: toneColor(theme, provenance.verdict.tone), fontSize: 13, fontWeight: "600" }}>
+          {provenance.verdict.title}
+        </Text>
+        {provenance.verdict.lines.map((line, idx) => (
+          <Text key={idx} selectable style={{ color: toneMutedColor(theme, line.tone), fontSize: 12 }}>
+            {line.text}
           </Text>
-        </View>
-      ))}
+        ))}
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{chainSummary(provenance)}</Text>
+      </View>
       <View style={{ gap: 6 }}>
         {provenance.stages.map((stage, idx) => (
           <View
