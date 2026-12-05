@@ -943,8 +943,10 @@ export function Benchmark({ props }: { props: Props }) {
         }}
       >
         {report.rows.map((row, idx) => {
-          const color =
-            row.verdict === "better"
+          // A row whose conditions differ isn't judged better or worse.
+          const color = !row.comparable
+            ? theme.colors.foregroundMuted
+            : row.verdict === "better"
               ? theme.colors.statusSuccess
               : row.verdict === "worse"
                 ? theme.colors.statusDanger
@@ -1004,7 +1006,11 @@ export function Benchmark({ props }: { props: Props }) {
                 <Text style={{ color: theme.colors.foreground, fontSize: 12.5, flex: 1 }}>{run.name}</Text>
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontFamily: "monospace" }}>
                   {formatAmount(run.mean, report.unit)}{" "}
-                  {run.ratio > 1 ? `(${formatRatio(run.ratio, run.ratioStddev)}×)` : "(fastest)"}
+                  {run.failed
+                    ? "(failed)"
+                    : run.ratio > 1
+                      ? `(${formatRatio(run.ratio, run.ratioStddev)}×)`
+                      : "(fastest)"}
                 </Text>
               </View>
             ))}

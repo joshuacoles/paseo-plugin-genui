@@ -339,8 +339,22 @@ function readComparisons(items: readonly Value[], unit: string | null): CompareR
     }
     const before = beforeSide.value;
     const after = afterSide.value;
-    const better: Better = label(fields.better).toLowerCase() === "higher" ? "higher" : "lower";
     const rowUnit = label(fields.unit) || unit;
+    // Given, or read from what is measured: a rate (ops/s, fps) or a name like "throughput" is
+    // better higher, a time or a size lower.
+    // A unit decides first ("loops" in a name shouldn't make milliseconds better higher).
+    const said = label(fields.better).toLowerCase();
+    const kind = unitInfo(rowUnit || null).kind;
+    const better: Better =
+      said === "higher" || said === "lower"
+        ? said
+        : kind === "rate"
+          ? "higher"
+          : kind === "time" || kind === "bytes"
+            ? "lower"
+            : HIGHER_IS_BETTER.test(name)
+              ? "higher"
+              : "lower";
     const spreads = [fields.stddev, fields.sd, fields.noise, fields.beforeStddev, fields.afterStddev]
       .map(numeric)
       .concat(beforeSide.spread, afterSide.spread)
@@ -393,7 +407,8 @@ function readComparisons(items: readonly Value[], unit: string | null): CompareR
 
 /** Ranks runs by mean and computes each one's ratio to the fastest, with hyperfine's error propagation. */
 export function rankRuns(runs: readonly Omit<Run, "ratio" | "ratioStddev">[]): Run[] {
-  const sorted = [...runs].sort((a, b) => a.mean - b.mean);
+  // A run that failed isn't the fastest however short it was: the working runs rank first.
+  const sorted = [...runs].sort((a, b) => Number(a.failed) - Number(b.failed) || a.mean - b.mean);
   const fastest = sorted[0];
   return sorted.map((run) => {
     if (fastest === undefined || !(fastest.mean > 0)) return { ...run, ratio: 1, ratioStddev: null };
