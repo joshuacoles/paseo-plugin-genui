@@ -683,7 +683,7 @@ export function Coverage({ props }: { props: Props }) {
     <View style={{ gap: 8 }}>
       {totalPct !== null ? (
         <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-          <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+          <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
             Total {report.unit} coverage
           </Text>
           <Text
@@ -767,7 +767,7 @@ export function Dependencies({ props }: { props: Props }) {
               }}
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <Text style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12, fontWeight: "600" }}>
+                <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12, fontWeight: "600" }}>
                   {v.name}
                 </Text>
                 <Text style={{ color: theme.colors.statusDanger, fontSize: 11, fontWeight: "700" }}>
@@ -808,7 +808,7 @@ export function Dependencies({ props }: { props: Props }) {
                   borderTopColor: theme.colors.border,
                 }}
               >
-                <Text style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
+                <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
                   {pkg.name}
                 </Text>
                 <Text style={{ color: theme.colors.foregroundMuted, fontFamily: "monospace", fontSize: 12 }}>
@@ -841,7 +841,7 @@ export function Pipeline({ props }: { props: Props }) {
       }}
     >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
           {run.title ?? run.name ?? "Pipeline"}
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
@@ -1011,7 +1011,7 @@ export function Benchmark({ props }: { props: Props }) {
             borderTopColor: theme.colors.border,
           }}
         >
-          <Text style={{ color: theme.colors.foreground, fontSize: 12.5 }}>{run.name}</Text>
+          <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5 }}>{run.name}</Text>
           <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontFamily: "monospace" }}>
             {Object.entries(run.values)
               .map(([k, v]) => `${k}: ${v}`)
@@ -1117,7 +1117,7 @@ export function Treemap({ props }: { props: Props }) {
               }}
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                <Text style={{ color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
+                <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontFamily: "monospace", fontSize: 12 }}>
                   {node.name}
                 </Text>
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
@@ -1161,7 +1161,7 @@ export function Tests({ props }: { props: Props }) {
       }}
     >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
           {title ?? "Test results"}
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
@@ -1254,7 +1254,7 @@ export function Json({ props }: { props: Props }) {
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
           {label ?? "JSON"} · {sizeText(root)}
         </Text>
         <Pressable

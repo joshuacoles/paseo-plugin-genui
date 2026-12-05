@@ -108,7 +108,7 @@ export function Changes({ props }: { props: Props }) {
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
           {scopeLabel(state.scope)}
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontFamily: "monospace" }}>
@@ -250,7 +250,7 @@ export function Commits({ props }: { props: Props }) {
         borderBottomColor: theme.colors.border,
       }}
     >
-      <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+      <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
         {jj ? <Text style={{ color: theme.colors.foregroundMuted, fontWeight: "500" }}>jj · </Text> : null}
         {heading}
       </Text>
@@ -679,7 +679,7 @@ export function Environments() {
           }}
         >
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+            <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
               {env.name ?? env.id} {env.branch ? `(${env.branch})` : ""}
             </Text>
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
@@ -848,7 +848,7 @@ export function Transcript({ props }: { props: Props }) {
             }}
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+              <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
                 {track.name}
               </Text>
               {comp ? (
@@ -914,7 +914,7 @@ export function Provenance({ props }: { props: Props }) {
             }}
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+              <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
                 {idx + 1}. {stage.name}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{stage.status}</Text>

@@ -281,7 +281,7 @@ export function Walkthrough({ props }: { props: Props }) {
       }}
     >
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
           {current.title || `Step ${stepIdx + 1}`}
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
@@ -413,7 +413,7 @@ export function Plan({ props }: { props: Props }) {
         );
       })}
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 12 }}>
           {total.total ? `Estimated total: ${formatQuantity(total.total)}` : `${checked.filter(Boolean).length} steps selected`}
         </Text>
         {answer ? (
@@ -526,7 +526,7 @@ export function Decision({ props }: { props: Props }) {
               }}
             >
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-                <Text style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
+                <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
                   {opt.name}
                 </Text>
                 <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: isLeader ? "700" : "500" }}>
@@ -663,7 +663,7 @@ export function Board({ props }: { props: Props }) {
             }}
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
+              <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "600" }}>
                 {col.label}
               </Text>
               <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
@@ -684,7 +684,7 @@ export function Board({ props }: { props: Props }) {
               >
                 <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 6 }}>
                   {card.key ? (
-                    <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontFamily: "monospace" }}>
+                    <Text style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 11, fontFamily: "monospace" }}>
                       {card.key}
                     </Text>
                   ) : null}
@@ -756,7 +756,7 @@ export function Roadmap({ props }: { props: Props }) {
             return (
               <View key={item.index} style={{ gap: 4 }}>
                 <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-                  <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>
+                  <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>
                     {item.title}
                   </Text>
                   <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
@@ -820,7 +820,7 @@ export function Status({ props }: { props: Props }) {
             }}
           >
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-              <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
+              <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
                 {item.name}
               </Text>
               <Text style={{ color, fontSize: 11.5, fontWeight: "600" }}>

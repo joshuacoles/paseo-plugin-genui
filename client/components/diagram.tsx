@@ -212,7 +212,7 @@ export function Diagram({ props }: { props: Props }) {
           }}
         >
           <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>
+            <Text style={{ flexShrink: 1, color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>
               {selectedDetail.key}
             </Text>
             <Pressable onPress={() => setSelectedDetail(null)}>

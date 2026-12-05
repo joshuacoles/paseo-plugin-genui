@@ -872,7 +872,7 @@ export function Progress({ props }: { props: Props }) {
   return (
     <View style={{ gap: 4 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        {label ? <Text style={{ color: theme.colors.foreground, fontSize: 12.5 }}>{label}</Text> : <View />}
+        {label ? <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5 }}>{label}</Text> : <View />}
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{pct}%</Text>
       </View>
       <View
@@ -1116,7 +1116,7 @@ export function Calendar({ props }: { props: Props }) {
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13.5, fontWeight: "600" }}>
           {monthKey(month)}
         </Text>
         <View style={{ flexDirection: "row", gap: 6 }}>
@@ -1189,7 +1189,7 @@ export function CalendarHeatmap({ props }: { props: Props }) {
   return (
     <View style={{ gap: 8 }}>
       <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>
           {label ?? "Activity"}
         </Text>
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>
@@ -1338,7 +1338,7 @@ export function Code({ props }: { props: Props }) {
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontFamily: "monospace" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 11, fontFamily: "monospace" }}>
           {language ?? "code"}
         </Text>
         <Pressable
@@ -1394,7 +1394,7 @@ export function Snippet({ props }: { props: Props }) {
           borderBottomColor: theme.colors.border,
         }}
       >
-        <Text style={{ color: theme.colors.accent, fontSize: 11.5, fontFamily: "monospace" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.accent, fontSize: 11.5, fontFamily: "monospace" }}>
           {filePath}:{Math.round(from)}
         </Text>
       </Pressable>

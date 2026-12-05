@@ -219,7 +219,7 @@ export function KeyValue({ props }: { props: Props }) {
             borderTopColor: theme.colors.border,
           }}
         >
-          <RNText style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, flexShrink: 0 }}>
+          <RNText style={{ color: theme.colors.foregroundMuted, fontSize: 12.5, flexShrink: 1, maxWidth: "45%" }}>
             {k}
           </RNText>
           {isNode(v) ? (
@@ -423,8 +423,11 @@ export function Entity({ props }: { props: Props }) {
         <View style={{ gap: 4 }}>
           {previewFacts.map((fact, idx) => (
             <View key={idx} style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-              <RNText style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>{fact.label}</RNText>
-              <RNText selectable style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "500" }}>
+              <RNText style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 12 }}>{fact.label}</RNText>
+              <RNText
+                selectable
+                style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "500", flexShrink: 1, textAlign: "right" }}
+              >
                 {fact.value}
               </RNText>
             </View>
@@ -449,8 +452,8 @@ export function Entity({ props }: { props: Props }) {
             <View style={{ gap: 8 }}>
               {rawPairs.map(([label, val], idx) => (
                 <View key={idx} style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-                  <RNText style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>{label}</RNText>
-                  <RNText selectable style={{ color: theme.colors.foreground, fontSize: 13 }}>
+                  <RNText style={{ flexShrink: 1, color: theme.colors.foregroundMuted, fontSize: 13 }}>{label}</RNText>
+                  <RNText selectable style={{ color: theme.colors.foreground, fontSize: 13, flexShrink: 1, textAlign: "right" }}>
                     {text(val)}
                   </RNText>
                 </View>

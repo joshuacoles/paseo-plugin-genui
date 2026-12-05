@@ -48,7 +48,7 @@ function FieldLabel({ label, value }: { label: string | null; value?: string }) 
   return (
     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
       {label ? (
-        <Text style={{ color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>{label}</Text>
+        <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5, fontWeight: "500" }}>{label}</Text>
       ) : (
         <View />
       )}
@@ -470,7 +470,7 @@ export function ListEditor({ props }: { props: Props }) {
               backgroundColor: theme.colors.surface2,
             }}
           >
-            <Text style={{ color: theme.colors.foreground, fontSize: 12.5 }}>{itemText(item)}</Text>
+            <Text style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 12.5 }}>{itemText(item)}</Text>
             <Pressable
               onPress={() => setValue(binding.name, items.filter((_, i) => i !== idx))}
             >
