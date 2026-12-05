@@ -1,5 +1,5 @@
 import type { PluginTheme } from "@getpaseo/plugin";
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useRef, useState } from "react";
 import type { Action, Value } from "../shared/core/types";
 import type { Tone } from "../shared/logic/values";
 import type { QueuedReply } from "./reply-queue";
@@ -77,6 +77,41 @@ export function propsKey(value: unknown): string {
   return (hash >>> 0).toString(36);
 }
 
+function readStored<T>(key: string, accept: (stored: unknown) => T | null): { value: T } | null {
+  const raw = readStorage(key);
+  if (raw === null) return null;
+  try {
+    const value = accept(JSON.parse(raw) as unknown);
+    return value === null ? null : { value };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * State that follows `initial` until the user changes it. A block stays mounted while its reply
+ * streams, so a starting value read once would be the one from a half-written spec (a Calendar's
+ * month before its events arrive, a Plan's checks before its later steps). Until `set` is called,
+ * the value is whatever `initial` is now; after, it is what the user chose.
+ */
+export function useSeededState<T>(initial: T): [T, (next: T | ((previous: T) => T)) => void] {
+  const [chosen, setChosen] = useState<{ value: T } | null>(null);
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
+  const update = useCallback((next: T | ((previous: T) => T)) => {
+    setChosen((previous) => {
+      const base = previous === null ? initialRef.current : previous.value;
+      return { value: typeof next === "function" ? (next as (prev: T) => T)(base) : next };
+    });
+  }, []);
+  return [chosen === null ? initial : chosen.value, update];
+}
+
+/**
+ * Like useSeededState, and kept in storage under `id` so the choice survives a reload. The id may
+ * change while the reply streams (many include a hash of the props); the stored choice is read
+ * again for each id.
+ */
 export function usePersistedState<T>(
   id: string,
   initial: T,
@@ -84,27 +119,29 @@ export function usePersistedState<T>(
 ): [T, (next: T | ((previous: T) => T)) => void] {
   const { blockKey } = useUiRuntime();
   const key = blockKey === null ? `genui:mem:${id}` : `${blockKey}:local:${id}`;
-  const [value, setValue] = useState<T>(() => {
-    const raw = readStorage(key);
-    if (raw === null) return initial;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      return accept(parsed) ?? initial;
-    } catch {
-      return initial;
-    }
-  });
+  const [chosen, setChosen] = useState<{ key: string; stored: { value: T } | null }>(() => ({
+    key,
+    stored: readStored(key, accept),
+  }));
+  let current = chosen;
+  if (chosen.key !== key) {
+    current = { key, stored: readStored(key, accept) };
+    setChosen(current);
+  }
+  const initialRef = useRef(initial);
+  initialRef.current = initial;
 
   const update = useCallback(
     (next: T | ((previous: T) => T)) => {
-      setValue((previous) => {
-        const resolved = typeof next === "function" ? (next as (prev: T) => T)(previous) : next;
+      setChosen((previous) => {
+        const base = previous.key === key && previous.stored !== null ? previous.stored.value : initialRef.current;
+        const resolved = typeof next === "function" ? (next as (prev: T) => T)(base) : next;
         writeStorage(key, JSON.stringify(resolved));
-        return resolved;
+        return { key, stored: { value: resolved } };
       });
     },
     [key],
   );
 
-  return [value, update];
+  return [current.stored === null ? initial : current.stored.value, update];
 }

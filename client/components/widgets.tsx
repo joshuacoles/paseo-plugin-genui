@@ -445,13 +445,17 @@ export function Decision({ props }: { props: Props }) {
   const { theme, run } = useUiRuntime();
   const feedback = useItemFeedback(`decision:${propsKey(props.options)}`, { comments: props.comments === true, editable: false });
   const parsed = readDecision(props.options, props.criteria);
+  const criteria = parsed.ok ? parsed.model.criteria : [];
+  // Hooks before the early return: while the reply streams, the criteria may not parse yet.
+  const [storedWeights, setWeights] = usePersistedState<number[]>(
+    `decision:${propsKey(props)}`,
+    criteria.map((c) => c.weight),
+    (v) => (Array.isArray(v) && v.length === criteria.length ? v.map((n) => Number(n) || 0) : null),
+  );
   if (!parsed.ok) return <ErrorLine message={parsed.error} />;
   const { model } = parsed;
-  const [weights, setWeights] = usePersistedState<number[]>(
-    `decision:${propsKey(props)}`,
-    model.criteria.map((c) => c.weight),
-    (v) => (Array.isArray(v) && v.length === model.criteria.length ? v.map((n) => Number(n) || 0) : null),
-  );
+  // One weight per criterion, whatever was stored: a missing weight would rank as 0.
+  const weights = model.criteria.map((c, i) => storedWeights[i] ?? c.weight);
 
   const ranked = rankOptions(model, weights);
   const step = weightStep(weights);
@@ -484,9 +488,7 @@ export function Decision({ props }: { props: Props }) {
                 <Text style={{ color: theme.colors.foreground, fontSize: 12 }}>{c.name}</Text>
                 <Pressable
                   onPress={() =>
-                    setWeights((prev) =>
-                      prev.map((val, i) => (i === cIdx ? nudgeWeight(val, -1, step, maxW) : val)),
-                    )
+                    setWeights(weights.map((val, i) => (i === cIdx ? nudgeWeight(val, -1, step, maxW) : val)))
                   }
                 >
                   <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, paddingHorizontal: 4 }}>−</Text>
@@ -496,9 +498,7 @@ export function Decision({ props }: { props: Props }) {
                 </Text>
                 <Pressable
                   onPress={() =>
-                    setWeights((prev) =>
-                      prev.map((val, i) => (i === cIdx ? nudgeWeight(val, 1, step, maxW) : val)),
-                    )
+                    setWeights(weights.map((val, i) => (i === cIdx ? nudgeWeight(val, 1, step, maxW) : val)))
                   }
                 >
                   <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, paddingHorizontal: 4 }}>+</Text>

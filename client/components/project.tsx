@@ -804,8 +804,8 @@ export function Transcript({ props }: { props: Props }) {
   const { theme, loadAudio, playAudio } = useUiRuntime();
   const parsed = useMemo(() => readTracks(props.tracks), [props.tracks]);
   const audioPath = optionalText(props.audio);
-  if (!parsed.ok) return <ErrorLine message={parsed.error} />;
-  const analysis = useMemo(() => analyse(parsed.tracks), [parsed.tracks]);
+  const analysis = useMemo(() => (parsed.ok ? analyse(parsed.tracks) : null), [parsed]);
+  if (!parsed.ok || analysis === null) return <ErrorLine message={parsed.ok ? "no tracks" : parsed.error} />;
 
   return (
     <View style={{ gap: 8 }}>

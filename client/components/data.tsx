@@ -32,7 +32,7 @@ import {
   type Tone,
 } from "../../shared/logic/values";
 import { ErrorLine, RenderNode } from "../node-renderer";
-import { InTableContext, propsKey, toneColor, usePersistedState, useUiRuntime } from "../runtime";
+import { InTableContext, propsKey, toneColor, usePersistedState, useSeededState, useUiRuntime } from "../runtime";
 import { hasOwnNumber } from "../../shared/logic/reply";
 import { cellText, nextSort, numericColumns, sortedOrder, type SortDirection } from "../../shared/logic/table-logic";
 import { useItemFeedback } from "./feedback";
@@ -1093,7 +1093,7 @@ export function Calendar({ props }: { props: Props }) {
   const requested = parseMonth(props.month);
   const today = useMemo(() => localToday(new Date()), []);
   const startMonth = useMemo(() => initialMonth(events, requested, today), [events, requested, today]);
-  const [month, setMonth] = useState(startMonth);
+  const [month, setMonth] = useSeededState(startMonth);
 
   const weeks = useMemo(() => monthWeeks(month, 1), [month]);
   const byDay = useMemo(() => {

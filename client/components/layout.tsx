@@ -3,7 +3,7 @@ import React, { useContext, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { finiteNumber, list, nodes, optionalText, text, type Props } from "../../shared/logic/values";
 import { isButtonLike, RenderNode, RenderNodes } from "../node-renderer";
-import { CardDepthContext, propsKey, usePersistedState, useUiRuntime } from "../runtime";
+import { CardDepthContext, propsKey, usePersistedState, useSeededState, useUiRuntime } from "../runtime";
 
 export function Card({ props }: { props: Props }) {
   const { theme, compact } = useUiRuntime();
@@ -162,7 +162,7 @@ export function Details({ props }: { props: Props }) {
   const title = text(props.title);
   const children = nodes(props.children);
   const initialOpen = props.open === true;
-  const [open, setOpen] = useState(initialOpen);
+  const [open, setOpen] = useSeededState(initialOpen);
 
   return (
     <View
