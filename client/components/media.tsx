@@ -194,32 +194,38 @@ export function MapView({ props }: { props: Props }) {
     [props.places],
   );
 
+  // Each found place keeps its index in the list, so pin 3 is the list's third place even when an
+  // earlier one couldn't be found.
   const [resolved, setResolved] = useState<
-    ReadonlyArray<{ name: string; lat: number; lng: number; note: string | null }>
+    ReadonlyArray<{ index: number; name: string; lat: number; lng: number; note: string | null }>
   >([]);
-  const [geoError, setGeoError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<ReadonlyMap<number, string>>(new Map());
 
   useEffect(() => {
     let live = true;
     async function run() {
-      const out: { name: string; lat: number; lng: number; note: string | null }[] = [];
+      const out: { index: number; name: string; lat: number; lng: number; note: string | null }[] = [];
+      const notFound = new Map<number, string>();
       let near: { lat: number; lng: number } | null = null;
-      for (const place of places) {
+      for (const [index, place] of places.entries()) {
         if (place.lat !== null && place.lng !== null) {
           near = { lat: place.lat, lng: place.lng };
-          out.push({ name: place.name, lat: place.lat, lng: place.lng, note: place.note });
+          out.push({ index, name: place.name, lat: place.lat, lng: place.lng, note: place.note });
         } else {
           const found = await geocode(place.name, near);
           if (!live) return;
           if (found.ok) {
             near = { lat: found.lat, lng: found.lng };
-            out.push({ name: place.name, lat: found.lat, lng: found.lng, note: place.note });
+            out.push({ index, name: place.name, lat: found.lat, lng: found.lng, note: place.note });
           } else {
-            setGeoError(found.error);
+            notFound.set(index, found.error);
           }
         }
       }
-      if (live) setResolved(out);
+      if (live) {
+        setResolved(out);
+        setMissing(notFound);
+      }
     }
     void run();
     return () => {
@@ -227,15 +233,18 @@ export function MapView({ props }: { props: Props }) {
     };
   }, [geocode, places]);
 
-  const mapSize = { width: 520, height: 220 };
+  // The map's width on screen: pins and tiles are placed for it, from a phone to a wide card.
+  const [measured, setMeasured] = useState(0);
+  const mapSize = useMemo(() => ({ width: measured > 0 ? measured : 520, height: 220 }), [measured]);
   const worldPoints = useMemo(() => resolved.map((p) => project(p.lat, p.lng)), [resolved]);
-  const fitted = useMemo(() => fitView(worldPoints, mapSize, 36, 15), [worldPoints]);
+  const fitted = useMemo(() => fitView(worldPoints, mapSize, 36, 15), [worldPoints, mapSize]);
   const [zoomDelta, setZoomDelta] = useState(0);
   const view = useMemo(
     () => zoomAround(fitted, fitted.zoom + zoomDelta, { left: mapSize.width / 2, top: mapSize.height / 2 }, mapSize),
-    [fitted, zoomDelta],
+    [fitted, zoomDelta, mapSize],
   );
-  const tiles = useMemo(() => visibleTiles(view, mapSize, tileZoom(view)), [view]);
+  const tiles = useMemo(() => visibleTiles(view, mapSize, tileZoom(view)), [view, mapSize]);
+  const screen = resolved.map((place) => ({ place, pt: toScreen(project(place.lat, place.lng), view, mapSize) }));
   const [tileData, setTileData] = useState<ReadonlyMap<string, string>>(new Map());
 
   useEffect(() => {
@@ -266,7 +275,10 @@ export function MapView({ props }: { props: Props }) {
       }}
     >
       {resolved.length > 0 ? (
-        <View style={{ width: "100%", height: mapSize.height, backgroundColor: theme.colors.surface1, overflow: "hidden" }}>
+        <View
+          onLayout={(e) => setMeasured(Math.round(e.nativeEvent.layout.width))}
+          style={{ width: "100%", height: mapSize.height, backgroundColor: theme.colors.surface1, overflow: "hidden" }}
+        >
           {tiles.map((tile) => {
             const uri = tileData.get(`${tile.z}/${tile.x}/${tile.y}`);
             return uri ? (
@@ -283,11 +295,35 @@ export function MapView({ props }: { props: Props }) {
               />
             ) : null;
           })}
-          {resolved.map((place, idx) => {
-            const pt = toScreen(project(place.lat, place.lng), view, mapSize);
+          {route
+            ? screen.slice(1).map(({ pt: to }, idx) => {
+                // A straight leg from the previous stop: a thin bar, rotated into place.
+                const from = screen[idx]!.pt;
+                const dx = to.left - from.left;
+                const dy = to.top - from.top;
+                const length = Math.hypot(dx, dy);
+                return (
+                  <View
+                    key={`leg:${idx}`}
+                    style={{
+                      position: "absolute",
+                      left: (from.left + to.left) / 2 - length / 2,
+                      top: (from.top + to.top) / 2 - 1.5,
+                      width: length,
+                      height: 3,
+                      borderRadius: 1.5,
+                      backgroundColor: theme.colors.accent,
+                      opacity: 0.7,
+                      transform: [{ rotate: `${Math.atan2(dy, dx)}rad` }],
+                    }}
+                  />
+                );
+              })
+            : null}
+          {screen.map(({ place, pt }) => {
             return (
               <View
-                key={`${place.name}:${idx}`}
+                key={`${place.name}:${place.index}`}
                 style={{
                   position: "absolute",
                   left: pt.left - 11,
@@ -303,7 +339,7 @@ export function MapView({ props }: { props: Props }) {
                 }}
               >
                 <Text style={{ color: theme.colors.accentForeground, fontSize: 10, fontWeight: "700" }}>
-                  {idx + 1}
+                  {place.index + 1}
                 </Text>
               </View>
             );
@@ -363,12 +399,12 @@ export function MapView({ props }: { props: Props }) {
               {p.note ? (
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11.5 }}>{p.note}</Text>
               ) : null}
+              {missing.has(idx) ? (
+                <Text style={{ color: theme.colors.statusWarning, fontSize: 11.5 }}>Not on the map: {missing.get(idx)}</Text>
+              ) : null}
             </View>
           </View>
         ))}
-        {geoError ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>{geoError}</Text>
-        ) : null}
       </View>
     </View>
   );
