@@ -201,32 +201,7 @@ export function Diagram({ props }: { props: Props }) {
       )}
 
       {selectedDetail !== null ? (
-        <View
-          style={{
-            borderRadius: 8,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: theme.colors.border,
-            backgroundColor: theme.colors.surface2,
-            padding: 10,
-            gap: 6,
-          }}
-        >
-          <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-            <Text style={{ flexShrink: 1, color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>
-              {selectedDetail.key}
-            </Text>
-            <Pressable onPress={() => setSelectedDetail(null)}>
-              <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
-            </Pressable>
-          </View>
-          {selectedDetail.parts.map((part, idx) =>
-            typeof part === "string" ? (
-              <MarkdownText key={idx} text={part} theme={theme} compact={compact} />
-            ) : isNode(part) ? (
-              <RenderNode key={idx} node={part} />
-            ) : null,
-          )}
-        </View>
+        <DetailPanel detail={selectedDetail} theme={theme} compact={compact} onClose={() => setSelectedDetail(null)} />
       ) : null}
 
       {popped ? (
@@ -248,6 +223,10 @@ export function Diagram({ props }: { props: Props }) {
                 }
               />
             </SheetScrollView>
+            {/* In full screen the inline panel is behind the sheet, so the detail opens here too. */}
+            {selectedDetail !== null ? (
+              <DetailPanel detail={selectedDetail} theme={theme} compact={compact} onClose={() => setSelectedDetail(null)} />
+            ) : null}
           </Modal.Content>
         </Modal>
       ) : null}
@@ -292,7 +271,55 @@ function Drawing({
       </View>
     );
   }
-  return <SequenceView diagram={parsed.diagram} size={parsed.size} theme={theme} />;
+  return (
+    <SequenceView
+      diagram={parsed.diagram}
+      size={parsed.size}
+      theme={theme}
+      details={details}
+      selectedKey={selectedKey}
+      onSelectDetail={onSelectDetail}
+    />
+  );
+}
+
+function DetailPanel({
+  detail,
+  theme,
+  compact,
+  onClose,
+}: {
+  detail: DiagramDetail;
+  theme: PluginTheme;
+  compact: boolean;
+  onClose(): void;
+}) {
+  return (
+    <View
+      style={{
+        borderRadius: 8,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: theme.colors.border,
+        backgroundColor: theme.colors.surface2,
+        padding: 10,
+        gap: 6,
+      }}
+    >
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+        <Text style={{ flexShrink: 1, color: theme.colors.accent, fontSize: 12, fontWeight: "600" }}>{detail.key}</Text>
+        <Pressable onPress={onClose}>
+          <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+        </Pressable>
+      </View>
+      {detail.parts.map((part, idx) =>
+        typeof part === "string" ? (
+          <MarkdownText key={idx} text={part} theme={theme} compact={compact} />
+        ) : isNode(part) ? (
+          <RenderNode key={idx} node={part} />
+        ) : null,
+      )}
+    </View>
+  );
 }
 
 function radiusFor(shape: NodeShape, node: LaidOutNode): number {
@@ -321,43 +348,41 @@ function NodeView({
       ? theme.colors.accent
       : theme.colors.border;
 
-  const content = (
-    <View
+  // The node itself is what's pressed: a wrapper with no size of its own would make taps on a
+  // lower node fall outside it on native.
+  const style = {
+    position: "absolute",
+    left: node.x,
+    top: node.y,
+    width: node.width,
+    height: node.height,
+    borderRadius: radiusFor(node.shape, node),
+    borderWidth: selected || hasDetail ? 1.5 : 1,
+    borderColor,
+    backgroundColor: theme.colors.surface2,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 8,
+  } as const;
+  const label = (
+    <Text
+      numberOfLines={2}
       style={{
-        position: "absolute",
-        left: node.x,
-        top: node.y,
-        width: node.width,
-        height: node.height,
-        borderRadius: radiusFor(node.shape, node),
-        borderWidth: selected || hasDetail ? 1.5 : 1,
-        borderColor,
-        backgroundColor: theme.colors.surface2,
-        alignItems: "center",
-        justifyContent: "center",
-        paddingHorizontal: 8,
+        color: theme.colors.foreground,
+        fontSize: 12,
+        fontWeight: hasDetail ? "600" : "400",
+        textAlign: "center",
       }}
     >
-      <Text
-        numberOfLines={2}
-        style={{
-          color: theme.colors.foreground,
-          fontSize: 12,
-          fontWeight: hasDetail ? "600" : "400",
-          textAlign: "center",
-        }}
-      >
-        {node.label}
-      </Text>
-    </View>
+      {node.label}
+    </Text>
   );
-
   return hasDetail ? (
-    <Pressable accessibilityRole="button" onPress={onPress}>
-      {content}
+    <Pressable accessibilityRole="button" onPress={onPress} style={style}>
+      {label}
     </Pressable>
   ) : (
-    content
+    <View style={style}>{label}</View>
   );
 }
 
@@ -421,17 +446,25 @@ function SequenceView({
   diagram,
   size,
   theme,
+  details,
+  selectedKey,
+  onSelectDetail,
 }: {
   diagram: SequenceDiagram;
   size: Size;
   theme: PluginTheme;
+  details: readonly DiagramDetail[];
+  selectedKey: string | null;
+  onSelectDetail(detail: DiagramDetail): void;
 }) {
   const box = layoutSequence(diagram.participants, diagram.events.length);
   const centerById = new Map(box.columns.map((col) => [col.id, col.centerX]));
 
   return (
     <View style={{ width: size.width, height: size.height }}>
-      {box.columns.map((col) => (
+      {box.columns.map((col) => {
+        const detail = detailFor(details, col.id, col.label);
+        return (
         <React.Fragment key={col.id}>
           <View
             style={{
@@ -443,7 +476,12 @@ function SequenceView({
               backgroundColor: theme.colors.border,
             }}
           />
-          <View
+          <Pressable
+            // A participant with details opens them, as a flowchart's node does.
+            disabled={detail === null}
+            onPress={() => {
+              if (detail) onSelectDetail(detail);
+            }}
             style={{
               position: "absolute",
               left: col.centerX - col.width / 2,
@@ -451,8 +489,8 @@ function SequenceView({
               width: col.width,
               height: box.headerHeight - 8,
               borderRadius: 6,
-              borderWidth: 1,
-              borderColor: theme.colors.border,
+              borderWidth: detail === null ? 1 : detail.key === selectedKey ? 2 : 1.5,
+              borderColor: detail === null ? theme.colors.border : theme.colors.accent,
               backgroundColor: theme.colors.surface2,
               alignItems: "center",
               justifyContent: "center",
@@ -462,9 +500,10 @@ function SequenceView({
             <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
               {col.label}
             </Text>
-          </View>
+          </Pressable>
         </React.Fragment>
-      ))}
+        );
+      })}
       {diagram.events.map((ev: SeqEvent, idx: number) => {
         const row = box.rows[idx];
         const y = (row?.y ?? box.headerHeight) + 20;
