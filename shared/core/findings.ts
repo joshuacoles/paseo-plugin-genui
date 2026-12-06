@@ -94,6 +94,11 @@ export interface Finding {
   readonly id: string | null;
   /** Null when the report gives no status: read as open. */
   readonly status: FindingStatus | null;
+  /**
+   * A reviewer checked the finding and agrees it is real (status `confirmed`,
+   * `valid`, `agreed`…). It is still open: what it needs is a fix.
+   */
+  readonly agreed: boolean;
   /** Who owns the fix (a game owner, "shared shell"). */
   readonly owner: string | null;
   /** Who checked it (the reviewer who verified the fix or the owner who rejected). */
@@ -206,15 +211,6 @@ const STATUS_WORDS: Readonly<Record<string, FindingStatus>> = {
   "fixed-unverified": "fixed",
   "awaiting-confirmation": "fixed",
   "awaiting-verification": "fixed",
-  // A reviewer saying the finding is real: it still needs a fix. A bare
-  // "confirmed" is read this way too, as models write it to mean "I checked,
-  // this is a real issue"; the fix being checked is "verified".
-  confirmed: "open",
-  valid: "open",
-  agreed: "open",
-  real: "open",
-  reproduced: "open",
-  "confirmed-issue": "open",
   verified: "verified",
   "fix-verified": "verified",
   "fix-confirmed": "verified",
@@ -235,12 +231,29 @@ const STATUS_WORDS: Readonly<Record<string, FindingStatus>> = {
 };
 
 /**
+ * The words for a reviewer agreeing the finding is real: open, and flagged
+ * `agreed`. A bare "confirmed" is one of them, as models write it to mean "I
+ * checked, this is a real issue"; a checked fix is "verified".
+ */
+const AGREED_WORDS: ReadonlySet<string> = new Set(["confirmed", "valid", "agreed", "real", "reproduced", "confirmed-issue", "accepted"]);
+
+function statusWord(value: Value | undefined): string | undefined {
+  return str(value)?.trim().toLowerCase().replace(/['’]/g, "").replace(/[\s_]+/g, "-");
+}
+
+/**
  * A finding's status; a word it doesn't know reads as open (never as
  * settled), and no status at all as null.
  */
 function statusOf(value: Value | undefined): FindingStatus | null {
-  const word = str(value)?.trim().toLowerCase().replace(/['’]/g, "").replace(/[\s_]+/g, "-");
+  const word = statusWord(value);
   return word === undefined ? null : (STATUS_WORDS[word] ?? "open");
+}
+
+/** Whether the status says a reviewer agrees the finding is real. */
+function agreedOf(value: Value | undefined): boolean {
+  const word = statusWord(value);
+  return word !== undefined && AGREED_WORDS.has(word);
 }
 
 /** SARIF / GitHub code scanning `security-severity` (CVSS-like 0–10) as a severity. */
@@ -271,6 +284,7 @@ function finding(fields: Partial<Finding> & { severity: Severity; title: string 
     evidence: null,
     id: null,
     status: null,
+    agreed: false,
     owner: null,
     by: null,
     round: null,
@@ -351,6 +365,7 @@ function listFinding(item: Value): { finding: Finding; scale: SeverityScale | nu
       evidence: str(fields.evidence),
       id: str(fields.id),
       status: statusOf(fields.status ?? fields.state),
+      agreed: agreedOf(fields.status ?? fields.state),
       owner: str(fields.owner) ?? str(fields.assignee),
       by: str(fields.by) ?? str(fields.confirmedBy) ?? str(fields.verifiedBy) ?? str(fields.reviewer),
       round: str(fields.round),
@@ -920,7 +935,7 @@ export function hasLifecycle(findings: readonly Finding[]): boolean {
 export interface StatusCount {
   readonly status: FindingStatus;
   readonly count: number;
-  /** `4 open`, `2 fixed, awaiting verification`, `1 deferred to shared shell`. */
+  /** `4 open`, `6 open, 4 confirmed real`, `2 fixed, awaiting verification`, `1 deferred to shared shell`. */
   readonly text: string;
 }
 
@@ -933,8 +948,9 @@ export function statusCounts(findings: readonly Finding[]): StatusCount[] {
     const n = items.length;
     const owners = new Set(items.map((item) => item.owner));
     const owner = owners.size === 1 ? [...owners][0]! : null;
+    const agreed = items.filter((item) => item.agreed).length;
     const words: Record<FindingStatus, string> = {
-      open: "open",
+      open: agreed === 0 ? "open" : agreed === n ? "open, all confirmed real" : `open, ${agreed} confirmed real`,
       deferred: owner === null ? "deferred" : `deferred to ${owner}`,
       fixed: "fixed, awaiting verification",
       verified: "verified",

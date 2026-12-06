@@ -6,6 +6,7 @@ import {
   readFindings,
   selectionMessage,
   severitySummary,
+  statusCounts,
   type FindingsReport,
 } from "./findings";
 import type { Value } from "./types";
@@ -51,6 +52,20 @@ describe("fixAllRequest", () => {
     expect(message).toBe(
       ["Fix all 2 open findings (1 high, 1 medium):", "- X1 high: Shares an account", "- X2 medium: Races a delete"].join("\n"),
     );
+  });
+
+  it("keeps a reviewer's agreement on the open finding", () => {
+    const read = report([
+      { id: "X1", severity: "high", title: "Real", status: "confirmed" },
+      { id: "X2", severity: "low", title: "Doubted", status: "open" },
+      { id: "X3", severity: "low", title: "Checked fix", status: "verified" },
+    ]);
+    expect(read.findings.map((item) => [item.id, item.status, item.agreed])).toEqual([
+      ["X1", "open", true],
+      ["X2", "open", false],
+      ["X3", "verified", false],
+    ]);
+    expect(statusCounts(read.findings).map((entry) => entry.text)).toEqual(["2 open, 1 confirmed real", "1 verified"]);
   });
 
   it("asks for everything when findings carry no status", () => {

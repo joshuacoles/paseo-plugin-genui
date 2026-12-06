@@ -488,6 +488,30 @@ function StatusBadge({ status }: { status: FindingStatus }) {
   );
 }
 
+/** On an open finding a reviewer checked and agrees is real: it still needs a fix. */
+function AgreedBadge() {
+  const { theme } = useUiRuntime();
+  const color = toneColor(theme, "info");
+  return (
+    <View
+      accessibilityLabel="Confirmed real by the reviewer"
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        paddingHorizontal: 6,
+        paddingVertical: 2,
+        borderRadius: 999,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: color,
+      }}
+    >
+      <Icon name="BadgeCheck" size={11} color={color} />
+      <Text style={{ color, fontSize: 11, fontWeight: "700" }}>Confirmed real</Text>
+    </View>
+  );
+}
+
 function FindingCard({
   item,
   index,
@@ -583,9 +607,12 @@ function FindingCard({
             <StatusBadge status={item.status} />
           </View>
         ) : (
-          <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
-            {severityLabel(item.severity, scale)}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            {item.agreed ? <AgreedBadge /> : null}
+            <Text style={{ color: sevColor, fontSize: 11, fontWeight: "700", textTransform: "uppercase" }}>
+              {severityLabel(item.severity, scale)}
+            </Text>
+          </View>
         )}
       </View>
       {loc || ruleText ? (
