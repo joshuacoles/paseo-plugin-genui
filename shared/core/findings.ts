@@ -6,7 +6,7 @@
 // `-f json-with-metadata`), SARIF 2.1 (semgrep, CodeQL,
 // eslint-formatter-sarif…), `tsc --noEmit --pretty false` text, Ruff's JSON,
 // oxlint's JSON and Biome's JSON reporter. Also how they sort and group, a
-// review finding's lifecycle (open → fixed by its owner → confirmed by the
+// review finding's lifecycle (open → fixed by its owner → verified by the
 // reviewer, or rejected, deferred, won't fix), the fix as a patch where a
 // tool gives edits, and the messages "Fix this" and "Fix all" send. Pure: no
 // React, no DOM.
@@ -61,14 +61,14 @@ export type Fix =
 
 /**
  * Where a review finding stands: `open` (the default), `fixed` (its owner says
- * so; the reviewer has not confirmed it), `confirmed` (the reviewer confirmed
- * the fix), `rejected` (the owner disputes it, with counter-evidence),
+ * so; the reviewer has not verified it), `verified` (the reviewer checked the
+ * fix), `rejected` (the owner disputes it, with counter-evidence),
  * `deferred` (handed to another owner, e.g. a shared kit), `wontfix`.
  */
-export type FindingStatus = "open" | "deferred" | "fixed" | "confirmed" | "rejected" | "wontfix";
+export type FindingStatus = "open" | "deferred" | "fixed" | "verified" | "rejected" | "wontfix";
 
-/** In the order a reader works through them: what needs a fix, what awaits confirmation, what is settled. */
-export const STATUSES: readonly FindingStatus[] = ["open", "deferred", "fixed", "confirmed", "rejected", "wontfix"];
+/** In the order a reader works through them: what needs a fix, what awaits verification, what is settled. */
+export const STATUSES: readonly FindingStatus[] = ["open", "deferred", "fixed", "verified", "rejected", "wontfix"];
 
 export interface Finding {
   readonly severity: Severity;
@@ -96,7 +96,7 @@ export interface Finding {
   readonly status: FindingStatus | null;
   /** Who owns the fix (a game owner, "shared shell"). */
   readonly owner: string | null;
-  /** Who checked it (the reviewer who confirmed or the owner who rejected). */
+  /** Who checked it (the reviewer who verified the fix or the owner who rejected). */
   readonly by: string | null;
   /** The review or fix round ("2"). */
   readonly round: string | null;
@@ -203,11 +203,22 @@ const STATUS_WORDS: Readonly<Record<string, FindingStatus>> = {
   done: "fixed",
   "owner-fixed": "fixed",
   "fixed-unconfirmed": "fixed",
+  "fixed-unverified": "fixed",
   "awaiting-confirmation": "fixed",
-  confirmed: "confirmed",
-  verified: "confirmed",
-  "fix-confirmed": "confirmed",
-  closed: "confirmed",
+  "awaiting-verification": "fixed",
+  // A reviewer saying the finding is real: it still needs a fix. A bare
+  // "confirmed" is read this way too, as models write it to mean "I checked,
+  // this is a real issue"; the fix being checked is "verified".
+  confirmed: "open",
+  valid: "open",
+  agreed: "open",
+  real: "open",
+  reproduced: "open",
+  "confirmed-issue": "open",
+  verified: "verified",
+  "fix-verified": "verified",
+  "fix-confirmed": "verified",
+  closed: "verified",
   rejected: "rejected",
   disputed: "rejected",
   invalid: "rejected",
@@ -896,9 +907,9 @@ export function needsFix(item: Finding): boolean {
   return item.status === null || item.status === "open" || item.status === "deferred";
 }
 
-/** Settled: the fix confirmed, the finding rejected, or not to be fixed. A fix only its owner reports is not. */
+/** Settled: the fix verified, the finding rejected, or not to be fixed. A fix only its owner reports is not. */
 export function isResolved(item: Finding): boolean {
-  return item.status === "confirmed" || item.status === "rejected" || item.status === "wontfix";
+  return item.status === "verified" || item.status === "rejected" || item.status === "wontfix";
 }
 
 /** Whether any finding carries a status: only then does the lifecycle show. */
@@ -909,7 +920,7 @@ export function hasLifecycle(findings: readonly Finding[]): boolean {
 export interface StatusCount {
   readonly status: FindingStatus;
   readonly count: number;
-  /** `4 open`, `2 fixed, awaiting confirmation`, `1 deferred to shared shell`. */
+  /** `4 open`, `2 fixed, awaiting verification`, `1 deferred to shared shell`. */
   readonly text: string;
 }
 
@@ -925,8 +936,8 @@ export function statusCounts(findings: readonly Finding[]): StatusCount[] {
     const words: Record<FindingStatus, string> = {
       open: "open",
       deferred: owner === null ? "deferred" : `deferred to ${owner}`,
-      fixed: "fixed, awaiting confirmation",
-      confirmed: "confirmed",
+      fixed: "fixed, awaiting verification",
+      verified: "verified",
       rejected: "rejected",
       wontfix: "won't fix",
     };
@@ -939,7 +950,7 @@ export type VerdictTone = "good" | "warn" | "bad";
 /**
  * The review's verdict with what is still open: `Fix required: 2 P1, 1 P2
  * open`, `Ship: 5 P2 open`, `Fix required: nothing open · 2 awaiting
- * confirmation`. Its tone follows what is open, not the verdict's word: a
+ * verification`. Its tone follows what is open, not the verdict's word: a
  * "ship" with an open P1 reads bad. Null without a verdict.
  */
 export function verdictHeadline(report: FindingsReport): { text: string; tone: VerdictTone } | null {
@@ -956,20 +967,20 @@ export function verdictHeadline(report: FindingsReport): { text: string; tone: V
       : `${SEVERITIES.filter((severity) => counts[severity] > 0)
           .map((severity) => severityCount(severity, report.scale, counts[severity]))
           .join(", ")} open`;
-  const text = `${label}: ${openText}${awaiting === 0 ? "" : ` · ${awaiting} awaiting confirmation`}`;
+  const text = `${label}: ${openText}${awaiting === 0 ? "" : ` · ${awaiting} awaiting verification`}`;
   const tone: VerdictTone = counts.critical + counts.high > 0 ? "bad" : open.length + awaiting > 0 ? "warn" : "good";
   return { text, tone };
 }
 
-/** Where one finding stands, in a sentence: `Fixed by Coil owner in a1b2c3d; not yet confirmed by the reviewer · round 2`. */
+/** Where one finding stands, in a sentence: `Fixed by Coil owner in a1b2c3d; not yet verified by the reviewer · round 2`. */
 export function statusSentence(item: Finding): string {
   const revision = item.revision === null ? "" : ` in ${item.revision}`;
   const checker = item.by ?? item.owner;
   const sentences: Record<FindingStatus, string> = {
     open: item.owner === null ? "Open" : `Open, owned by ${item.owner}`,
     deferred: `Deferred to ${item.owner ?? "another owner"}`,
-    fixed: `Fixed by ${item.owner ?? "its owner"}${revision}; not yet confirmed by the reviewer`,
-    confirmed: `Fix confirmed by ${item.by ?? "the reviewer"}${revision}`,
+    fixed: `Fixed by ${item.owner ?? "its owner"}${revision}; not yet verified by the reviewer`,
+    verified: `Fix verified by ${item.by ?? "the reviewer"}${revision}`,
     rejected: `Rejected by ${checker ?? "its owner"}`,
     wontfix: `Won't fix${checker === null ? "" : ` (${checker})`}`,
   };
@@ -984,7 +995,7 @@ export function severityRank(severity: Severity): number {
   return SEVERITIES.indexOf(severity);
 }
 
-/** What needs a fix first, then fixes awaiting confirmation, then settled findings. */
+/** What needs a fix first, then fixes awaiting verification, then settled findings. */
 function lifecycleRank(item: Finding): number {
   if (needsFix(item)) return 0;
   return isResolved(item) ? 2 : 1;

@@ -450,7 +450,7 @@ const STATUS_TONES: Readonly<Record<FindingStatus, Tone>> = {
   open: "neutral",
   deferred: "info",
   fixed: "good",
-  confirmed: "good",
+  verified: "good",
   rejected: "neutral",
   wontfix: "neutral",
 };
@@ -460,7 +460,7 @@ const STATUS_BADGES: Readonly<Record<FindingStatus, { label: string; icon: strin
   open: { label: "Open", icon: "Circle" },
   deferred: { label: "Deferred", icon: "Forward" },
   fixed: { label: "Fixed", icon: "CircleCheck" },
-  confirmed: { label: "Confirmed", icon: "CheckCheck" },
+  verified: { label: "Verified", icon: "CheckCheck" },
   rejected: { label: "Rejected", icon: "Ban" },
   wontfix: { label: "Won't fix", icon: "CircleMinus" },
 };

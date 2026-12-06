@@ -33,7 +33,7 @@
       "issue": "Canvas redraws every frame while the game is paused",
       "evidence": "Paused for 10 s with the drawer open: the performance trace shows a full canvas redraw on every animation frame.",
       "fix": "Make canvas timing event-driven while paused: redraw on resize and state changes only.",
-      "status": "confirmed",
+      "status": "verified",
       "owner": "Coil owner",
       "by": "reviewer",
       "round": 2,

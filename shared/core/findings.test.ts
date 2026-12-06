@@ -22,7 +22,7 @@ describe("fixAllRequest", () => {
       report([
         { severity: "high", title: "Still broken", file: "a.ts", line: 3, status: "open" },
         { severity: "high", title: "Already fixed", status: "fixed" },
-        { severity: "medium", title: "Confirmed", status: "confirmed" },
+        { severity: "medium", title: "Verified", status: "verified" },
         { severity: "low", title: "Disputed", status: "rejected" },
         { severity: "low", title: "Handed over", status: "deferred", owner: "shared shell" },
       ]),
@@ -37,7 +37,20 @@ describe("fixAllRequest", () => {
   });
 
   it("is null when nothing is left to fix", () => {
-    expect(fixAllRequest(report([{ severity: "high", title: "Done", status: "confirmed" }]))).toBeNull();
+    expect(fixAllRequest(report([{ severity: "high", title: "Done", status: "verified" }]))).toBeNull();
+  });
+
+  it("reads a bare confirmed as a finding agreed to be real, still to fix", () => {
+    const message = fixAllRequest(
+      report([
+        { id: "X1", severity: "high", title: "Shares an account", status: "confirmed" },
+        { id: "X2", severity: "medium", title: "Races a delete", status: "valid" },
+        { id: "X3", severity: "medium", title: "Already checked", status: "fix-confirmed" },
+      ]),
+    );
+    expect(message).toBe(
+      ["Fix all 2 open findings (1 high, 1 medium):", "- X1 high: Shares an account", "- X2 medium: Races a delete"].join("\n"),
+    );
   });
 
   it("asks for everything when findings carry no status", () => {
