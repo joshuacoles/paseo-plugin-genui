@@ -6,10 +6,6 @@
 
 ![A Plan with a comment, a queued choice and the reply pill in Paseo chat](assets/screenshot-chat.png)
 
-![Gen-UI Gallery with 88 components and 176 live examples](assets/screenshot-gallery.png)
-
-![Interactive Playground in Paseo](assets/screenshot-playground.png)
-
 Ported from [ComicBit/bb-plugin-genui](https://github.com/ComicBit/bb-plugin-genui) (Apache-2.0) to Paseo's native timeline transformer, React Native surface, and daemon RPC architecture.
 
 ## Install
@@ -70,7 +66,6 @@ Cards can collect a reply before anything is sent. A button with `Queue(text)` a
 
 - `/genui [prompt]` — Teach an existing agent the Generative UI component language.
 - `/genui-demo [ComponentName]` — Insert a live interactive Gen-UI block into the current chat (e.g. `/genui-demo Decision` or `/genui-demo Map`).
-- `/genui-gallery` — Open the **Gen-UI Gallery** screen (176 examples across all 88 components, plus a live spec Playground).
 
 ## Develop
 

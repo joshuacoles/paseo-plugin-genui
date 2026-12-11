@@ -11,11 +11,6 @@ import {
   GENUI_TEXT_KIND,
   splitTimelineMessage,
 } from "./shared/segment";
-import {
-  GalleryScreen,
-  GallerySidebarItem,
-  GalleryWorkspacePanel,
-} from "./client/gallery";
 import { TimelineBlockItem, TimelineTextItem, type PaseoFileOpener } from "./client/live-ui";
 import { registerQueuePills } from "./client/queue-pill";
 import { GenUiSettingsScreen } from "./client/settings";
@@ -65,27 +60,6 @@ export default function contribute(client: PluginClientContext) {
     Component: TimelineTextItem,
   });
 
-  client.addScreen({
-    id: "gallery",
-    title: "Gen-UI Gallery",
-    Component: (props) => <GalleryScreen {...props} playAudio={playAudio} />,
-  });
-
-  client.addSidebarHeaderItem({
-    id: "gallery",
-    title: "Gen-UI Gallery",
-    Component: GallerySidebarItem,
-  });
-
-  client.addWorkspacePanel({
-    id: "gallery",
-    title: "Gen-UI Gallery",
-    icon: "LayoutGrid",
-    context: "workspace",
-    locations: ["workspace", "explorer"],
-    Component: (props) => <GalleryWorkspacePanel {...props} playAudio={playAudio} />,
-  });
-
   client.addSettingsScreen({
     id: "preferences",
     title: "Generative UI",
@@ -116,38 +90,6 @@ export default function contribute(client: PluginClientContext) {
         agentId: agent.id,
         ...(args.trim() ? { component: args.trim() } : {}),
       });
-    },
-  });
-
-  client.addSlashCommand({
-    name: "genui-gallery",
-    description: "Open the Gen-UI Gallery (86 components, 170+ examples)",
-    argumentHint: "",
-    context: "workspace",
-    onSubmit({ openScreen }) {
-      openScreen({ screenId: "gallery" });
-    },
-  });
-
-  client.addCommandCenterItem({
-    id: "open-gallery",
-    title: "Gen-UI: Open Component Gallery",
-    icon: "LayoutGrid",
-    keywords: ["genui", "gallery", "charts", "diagrams", "ui"],
-    context: "global",
-    onSelect({ openScreen }) {
-      openScreen({ screenId: "gallery" });
-    },
-  });
-
-  client.addCommandCenterItem({
-    id: "open-workspace-gallery",
-    title: "Gen-UI: Open Gallery Panel in Workspace",
-    icon: "LayoutGrid",
-    keywords: ["genui", "panel", "playground"],
-    context: "workspace",
-    onSelect({ openPanel }) {
-      openPanel("gallery");
     },
   });
 

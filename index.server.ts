@@ -7,9 +7,7 @@ import {
   checkUiRpc,
   galleryAudioRpc,
   galleryDataRpc,
-  galleryGetRpc,
   galleryImageRpc,
-  galleryListRpc,
   loadAudioRpc,
   loadDataRpc,
   loadImageRpc,
@@ -35,7 +33,6 @@ import { genuiSettings, parseFolders } from "./shared/settings";
 import {
   agentStorageDir,
   examplesReport,
-  listGallery,
   loadAgentAudio,
   loadAgentFile,
   resolveFileTarget,
@@ -186,8 +183,6 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(uiExamplesRpc, ({ components }) => examplesReport(components));
 
-  server.handle(galleryListRpc, async () => ({ names: await listGallery() }));
-  server.handle(galleryGetRpc, async ({ name }) => ({ source: await readGallerySpec(name) }));
   server.handle(galleryDataRpc, ({ path, raw }) => loadGalleryFile(path, { raw }));
   server.handle(galleryImageRpc, ({ path }) => loadGalleryImage(path));
   server.handle(galleryAudioRpc, ({ path }) => loadGalleryAudio(path));

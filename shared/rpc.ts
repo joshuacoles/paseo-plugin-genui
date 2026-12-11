@@ -96,18 +96,6 @@ export const uiExamplesRpc = defineRpc({
   output: z.object({ ok: z.boolean(), text: z.string() }),
 });
 
-export const galleryListRpc = defineRpc({
-  name: "genui.gallery_list",
-  input: z.object({}),
-  output: z.object({ names: z.array(z.string()) }),
-});
-
-export const galleryGetRpc = defineRpc({
-  name: "genui.gallery_get",
-  input: z.object({ name: z.string().min(1).max(200) }),
-  output: z.object({ source: z.string() }),
-});
-
 export const galleryDataRpc = defineRpc({
   name: "genui.gallery_data",
   input: z.object({ path: filePath, raw: z.boolean().optional() }),
