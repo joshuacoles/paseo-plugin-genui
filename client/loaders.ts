@@ -45,6 +45,7 @@ interface Loaders {
 
 const LOADED_CACHE = new Map<string, LoadedData>();
 const MAX_LOADED = 200;
+const NO_LOADED_DATA: ReadonlyMap<string, LoadedData> = new Map();
 
 function rememberLoaded(key: string, loaded: LoadedData): void {
   if (!loaded.ok) return;
@@ -93,37 +94,57 @@ export function useLoadedData(scope: FileScope, program: Program | null): Readon
     () => (program === null ? "[]" : JSON.stringify(collectLoads(program))),
     [program],
   );
-  const [data, setData] = useState<ReadonlyMap<string, LoadedData>>(() => {
+  const [snapshot, setSnapshot] = useState(() => {
     const found = new Map<string, LoadedData>();
     for (const request of JSON.parse(requestsKey) as DataRequest[]) {
       const hit = LOADED_CACHE.get(`${scopeKey}|${dataKey(request)}`);
       if (hit !== undefined) found.set(dataKey(request), hit);
     }
-    return found;
+    return { scopeKey, data: found };
   });
+  const data = snapshot.scopeKey === scopeKey ? snapshot.data : NO_LOADED_DATA;
+  const pending = useMemo(() => new Map<string, Promise<LoadedData>>(), [scopeKey]);
 
   useEffect(() => {
     const requests = JSON.parse(requestsKey) as DataRequest[];
-    const missing = requests.filter((request) => !data.has(dataKey(request)));
-    if (missing.length === 0) return;
     let live = true;
-    for (const request of missing) {
+    const publish = (key: string, loaded: LoadedData) => {
+      if (!live) return;
+      setSnapshot((previous) => {
+        const files = previous.scopeKey === scopeKey ? previous.data : NO_LOADED_DATA;
+        if (files.get(key) === loaded) return previous;
+        return { scopeKey, data: new Map(files).set(key, loaded) };
+      });
+    };
+    for (const request of requests) {
       const key = dataKey(request);
-      loaders.data(request.path, request.raw).then(
-        (loaded) => {
-          rememberLoaded(`${scopeKey}|${key}`, loaded);
-          if (live) setData((previous) => new Map(previous).set(key, loaded));
-        },
-        (cause: unknown) => {
-          const error = cause instanceof Error ? cause.message : String(cause);
-          if (live) setData((previous) => new Map(previous).set(key, { ok: false, error }));
-        },
-      );
+      if (data.has(key)) continue;
+      const cacheKey = `${scopeKey}|${key}`;
+      const cached = LOADED_CACHE.get(cacheKey);
+      if (cached !== undefined) {
+        publish(key, cached);
+        continue;
+      }
+      // Streaming can add another file before this one finishes. Let the next effect
+      // subscribe to the original response instead of replacing the request.
+      let result = pending.get(key);
+      if (result === undefined) {
+        result = loaders.data(request.path, request.raw).then(
+          (loaded) => {
+            rememberLoaded(cacheKey, loaded);
+            return loaded;
+          },
+          (cause: unknown) => ({ ok: false, error: cause instanceof Error ? cause.message : String(cause) }),
+        );
+        pending.set(key, result);
+        void result.then(() => pending.delete(key));
+      }
+      void result.then((loaded) => publish(key, loaded));
     }
     return () => {
       live = false;
     };
-  }, [loaders, requestsKey, scopeKey]);
+  }, [loaders, pending, requestsKey, scopeKey]);
 
   return data;
 }
