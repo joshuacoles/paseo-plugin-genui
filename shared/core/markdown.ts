@@ -1247,7 +1247,8 @@ function commitsMarkdown(view: CommitsView, limit: number | null): string {
 
 function pullRequestMarkdown(view: PullRequestView): string {
   const pr = view.pullRequest;
-  if (pr === null) return `**Pull request** · ${view.branch === null ? "none" : `none for ${view.branch}`}`;
+  const named = view.lookup ?? view.branch;
+  if (pr === null) return `**Pull request** · ${named === null ? "none" : `none for ${named}`}`;
   const url = webUrl(pr.url, ["https:"]);
   const label = `#${pr.number} ${pr.title}`;
   const counts = checkCounts(pr.checks);

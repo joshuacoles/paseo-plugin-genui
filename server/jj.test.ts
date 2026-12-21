@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parseChangesTarget, parsePullRequestRef, parseRev } from "../shared/core/project";
+import { MAX_PULL_REQUEST_REF, parseChangesTarget, parsePullRequestRef, parseRev, pullRequestRefLabel } from "../shared/core/project";
 import { layoutGraph } from "../shared/core/jj-graph";
 import { jjWorkspaceRoot, parseGitDiff, parseLog } from "./jj";
 import { readProjectChanges, readProjectCommits, readProjectPullRequest } from "./project";
@@ -345,5 +345,48 @@ describe("revision arguments", () => {
     expect(parsePullRequestRef("feat/x")).toEqual({ ok: true, value: "feat/x" });
     expect(parsePullRequestRef("--web").ok).toBe(false);
     expect(parsePullRequestRef(0).ok).toBe(false);
+  });
+
+  it("reads owner/repo#number as another repository's pull request", () => {
+    expect(parsePullRequestRef("anh-chu/paseo-plugin-genui#12")).toEqual({ ok: true, value: { repo: "anh-chu/paseo-plugin-genui", number: 12 } });
+    expect(parsePullRequestRef(" acme/worker.js#7 ")).toEqual({ ok: true, value: { repo: "acme/worker.js", number: 7 } });
+    for (const value of ["acme/worker#0", "-acme/worker#1", "acme#1", "acme/worker/x#1", "acme/worker#", "acme/worker#1 --web"]) {
+      expect(parsePullRequestRef(value).ok, value).toBe(false);
+    }
+  });
+
+  it("reads a pull request URL, keeping its host so gh doesn't fall back to GH_HOST", () => {
+    for (const value of [
+      "https://github.com/acme/worker/pull/142",
+      "https://github.com/acme/worker/pull/142/files",
+      "https://github.com/acme/worker/pull/142?w=1",
+      "https://github.com/acme/worker/pull/142#issuecomment-1",
+      "HTTPS://GitHub.com/acme/worker/pull/142",
+    ]) {
+      expect(parsePullRequestRef(value), value).toEqual({ ok: true, value: { repo: "github.com/acme/worker", number: 142 } });
+    }
+    expect(parsePullRequestRef("https://git.example.com/acme/worker/pull/3")).toEqual({
+      ok: true,
+      value: { repo: "git.example.com/acme/worker", number: 3 },
+    });
+    expect(pullRequestRefLabel({ repo: "github.com/acme/worker", number: 142 })).toBe("acme/worker#142");
+    expect(pullRequestRefLabel({ repo: "git.example.com/acme/worker", number: 3 })).toBe("git.example.com/acme/worker#3");
+    for (const value of [
+      "http://github.com/acme/worker/pull/1",
+      "https://github.com/acme/worker/issues/1",
+      "https://github.com/acme/worker/pull/0",
+      "https://github.com/acme/worker/pull/1 --web",
+      "https://github.com/-acme/worker/pull/1",
+    ]) {
+      expect(parsePullRequestRef(value).ok, value).toBe(false);
+    }
+  });
+
+  it("refuses a pr longer than the RPC accepts, padding included", () => {
+    const url = "https://github.com/acme/worker/pull/142";
+    const longest = `${url}#${"a".repeat(MAX_PULL_REQUEST_REF - url.length - 1)}`;
+    expect(parsePullRequestRef(longest).ok).toBe(true);
+    expect(parsePullRequestRef(`${longest}a`).ok).toBe(false);
+    expect(parsePullRequestRef(`12${" ".repeat(MAX_PULL_REQUEST_REF - 1)}`).ok).toBe(false);
   });
 });

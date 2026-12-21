@@ -503,7 +503,7 @@ export const COMPONENTS = {
     group: "Project",
     params: [{ name: "pr", kind: "any", optional: true }],
     summary:
-      "a pull request: state, checks, review. pr: its number or branch; omit for this checkout's (a detached HEAD or jj workspace finds it by the branches or bookmarks here)",
+      "a pull request: state, checks, review. pr: its number, branch, or \"owner/repo#12\" or a PR URL for another repository's; omit for this checkout's (a detached HEAD or jj workspace finds it by the branches or bookmarks here)",
   },
   Threads: {
     group: "Project",

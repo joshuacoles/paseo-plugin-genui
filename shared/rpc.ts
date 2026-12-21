@@ -10,6 +10,7 @@ import {
   type PatchesResult,
   type PullRequestResult,
   type ThreadsResult,
+  MAX_PULL_REQUEST_REF,
 } from "./core/project";
 import type { Value } from "./core/types";
 
@@ -190,7 +191,7 @@ export const projectCommitsRpc = defineRpc({
 
 export const projectPullRequestRpc = defineRpc({
   name: "genui.project_pull_request",
-  input: z.object({ agentId: agentIdSchema, ref: z.union([z.number(), z.string().max(256)]).nullable().optional() }),
+  input: z.object({ agentId: agentIdSchema, ref: z.union([z.number(), z.string().max(MAX_PULL_REQUEST_REF)]).nullable().optional() }),
   output: z.custom<PullRequestResult>(),
 });
 

@@ -27,6 +27,7 @@ import {
   type ProjectResult,
   type CommitInfo,
   type PullRequestInfo,
+  pullRequestRefLabel,
   type PullRequestRef,
   type PullRequestResult,
   type ThreadDisplayStatus,
@@ -724,14 +725,17 @@ export async function readProjectPullRequest(
 
   const jj = (await jjWorkspaceRoot(cwd)) !== null;
   const gitInfo = await detectGitBranches(cwd);
+  // Another repository's pull request (`owner/repo#12`) needs no checkout of it here.
+  const other = typeof ref === "object" && ref !== null ? ref : null;
   // A jj workspace without git (not colocated) still has a GitHub remote to ask.
-  const repo = !gitInfo.ok && jj ? await jjGithubRepo(cwd) : null;
+  const repo = other !== null ? other.repo : !gitInfo.ok && jj ? await jjGithubRepo(cwd) : null;
   if (!gitInfo.ok && repo === null) return gitInfo;
   const branch = gitInfo.ok ? gitInfo.branch : null;
 
   // What to ask gh for: the number or branch named, this branch, or (detached, as jj always is) the branches here.
   let lookups: (string | null)[];
-  if (ref !== null) lookups = [String(ref)];
+  if (other !== null) lookups = [String(other.number)];
+  else if (ref !== null) lookups = [String(ref)];
   else if (!jj && branch !== null) lookups = [null];
   else lookups = jj ? await jjBranchBookmarks(cwd) : await gitBranchesAtHead(cwd, gitInfo.ok ? gitInfo.base : null);
   if (lookups.length === 0) return { ok: true, branch, lookup: null, pullRequest: null, fetchedAt: Date.now() };
@@ -752,10 +756,12 @@ export async function readProjectPullRequest(
     } catch {
       return failure("unavailable", "gh pr view answered with something that isn't JSON");
     }
-    const base = gitInfo.ok ? gitInfo.base : "";
-    return { ok: true, branch, lookup: lookup ?? branch, pullRequest: pullRequestInfo(pr, base, lookup ?? branch), fetchedAt: Date.now() };
+    const base = gitInfo.ok && other === null ? gitInfo.base : "";
+    const named = other !== null ? pullRequestRefLabel(other) : (lookup ?? branch);
+    return { ok: true, branch, lookup: named, pullRequest: pullRequestInfo(pr, base, other !== null ? null : named), fetchedAt: Date.now() };
   }
-  return { ok: true, branch, lookup: lookups.filter((each) => each !== null).join(", ") || branch, pullRequest: null, fetchedAt: Date.now() };
+  const named = other !== null ? pullRequestRefLabel(other) : lookups.filter((each) => each !== null).join(", ") || branch;
+  return { ok: true, branch, lookup: named, pullRequest: null, fetchedAt: Date.now() };
 }
 
 /** Branches (local, then remote without the remote's name) at a detached HEAD, leaving out the base branch. */

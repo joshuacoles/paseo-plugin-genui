@@ -455,7 +455,9 @@ export function PullRequest({ props }: { props: Props }) {
   const { theme, agentId } = useUiRuntime();
   const projectRpc = useProjectRpc();
   const refParsed = parsePullRequestRef(props.pr);
-  const ref = refParsed.ok ? refParsed.value : null;
+  // Sent as written (a number or a string, as the RPC takes): the server parses it again, and a parsed
+  // `owner/repo#12` is an object that would be a new dependency on every render.
+  const ref = refParsed.ok && (typeof props.pr === "number" || typeof props.pr === "string") ? props.pr : null;
   const [state, setState] = useState<PullRequestResult | null>(null);
 
   useEffect(() => {
@@ -487,7 +489,7 @@ export function PullRequest({ props }: { props: Props }) {
             ? `No pull request for ${state.lookup}`
             : state.branch !== null
               ? `No pull request for ${state.branch}`
-              : "No branch or bookmark here to find a pull request by: name one, as PullRequest(123) or PullRequest(\"my-branch\")"}
+              : "No branch or bookmark here to find a pull request by: name one, as PullRequest(123), PullRequest(\"owner/repo#123\") or PullRequest(\"my-branch\")"}
         </Text>
       </View>
     );

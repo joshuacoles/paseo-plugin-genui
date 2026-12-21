@@ -61,21 +61,59 @@ export function parseChangesTarget(value: unknown): Parsed<ChangesTarget> {
   return { ok: true, value: { kind: "rev", rev: rev.value } };
 }
 
-/** What PullRequest names: a pull request number, or a branch or bookmark whose pull request to find; null for this checkout's. */
-export type PullRequestRef = number | string | null;
+/**
+ * What PullRequest names: a pull request number, a branch or bookmark whose pull
+ * request to find, or a numbered pull request in another repository
+ * (`"owner/repo#12"` or its URL); null for this checkout's. `repo` is `owner/repo`
+ * (gh's default host) or `host/owner/repo` (from a URL).
+ */
+export type PullRequestRef = number | string | { readonly repo: string; readonly number: number } | null;
 
+/** Longest `pr` string the pull request RPC accepts. */
+export const MAX_PULL_REQUEST_REF = 256;
+
+/** `owner/repo#12`: GitHub owner and repository names, then the number. No leading dash, so gh never reads it as an option. */
+const PR_REPO_NUMBER = /^([A-Za-z0-9][\w.-]*\/[\w.-]+)#(\d{1,9})$/;
+/** A pull request page on github.com or GitHub Enterprise, optionally with a tab, query or anchor after the number. */
+const PR_URL = /^https:\/\/([\w.-]+)\/([A-Za-z0-9][\w.-]*\/[\w.-]+)\/pull\/(\d{1,9})(?:[/?#].*)?$/i;
+
+/** How a pull request in another repository reads on the card: without the host when it is github.com. */
+export function pullRequestRefLabel(ref: { readonly repo: string; readonly number: number }): string {
+  return `${ref.repo.replace(/^github\.com\//i, "")}#${ref.number}`;
+}
+
+/** `pr` as written: omitted, a number (`12`, `"#12"`), `"owner/repo#12"`, a pull request URL, or a branch or bookmark name. */
 export function parsePullRequestRef(value: unknown): Parsed<PullRequestRef> {
   if (value === undefined || value === null) return { ok: true, value: null };
   if (typeof value === "number") {
     return Number.isInteger(value) && value >= 1 ? { ok: true, value } : { ok: false, error: "PullRequest number must be a whole number from 1" };
   }
-  if (typeof value !== "string") return { ok: false, error: "PullRequest takes a number or a branch name" };
-  const written = value.trim().replace(/^#/, "");
+  if (typeof value !== "string") return { ok: false, error: 'PullRequest takes a number, "owner/repo#12", a pull request URL or a branch name' };
+  // Measured as written, before trimming: that is the text the RPC receives.
+  if (value.length > MAX_PULL_REQUEST_REF) return { ok: false, error: `PullRequest takes at most ${MAX_PULL_REQUEST_REF} characters` };
+  const trimmed = value.trim();
+  const scoped = PR_REPO_NUMBER.exec(trimmed);
+  const url = scoped ? null : PR_URL.exec(trimmed);
+  if (scoped || url) {
+    const number = Number(scoped ? scoped[2] : url![3]);
+    if (number < 1) return { ok: false, error: "PullRequest number must be a whole number from 1" };
+    // A URL keeps its host, github.com too: without it gh reads GH_HOST when the daemon sets one.
+    const repo = scoped ? scoped[1]! : `${url![1]!.toLowerCase()}/${url![2]}`;
+    return { ok: true, value: { repo, number } };
+  }
+  // Any other URL (http, an issue, a repository page) is a mistake, not a branch name.
+  if (/^[a-z][\w+.-]*:\/\//i.test(trimmed)) {
+    return { ok: false, error: `PullRequest ${JSON.stringify(value)} isn't a pull request URL, like https://github.com/owner/repo/pull/12` };
+  }
+  const written = trimmed.replace(/^#/, "");
   if (written === "") return { ok: true, value: null };
   if (/^\d+$/.test(written)) return { ok: true, value: Number(written) };
   // Branch names: no spaces, no leading dash (an option), at most 200 characters.
   if (written.length > 200 || written.startsWith("-") || !/^[\w./@:+-]+$/.test(written)) {
-    return { ok: false, error: `PullRequest ${JSON.stringify(value)} isn't a pull request number or a branch name` };
+    return {
+      ok: false,
+      error: `PullRequest ${JSON.stringify(value)} isn't a pull request number, "owner/repo#12", a pull request URL or a branch name`,
+    };
   }
   return { ok: true, value: written };
 }
@@ -315,7 +353,7 @@ export interface PullRequestInfo {
 export interface PullRequestView {
   readonly ok: true;
   readonly branch: string | null;
-  /** What was looked up: the number or branch the spec named, or the branch or bookmark found for this checkout. */
+  /** What was looked up: the number, `owner/repo#12` (a URL's too) or branch the spec named, or the branch or bookmark found for this checkout. */
   readonly lookup?: string | null;
   /** Null: the branch has no pull request. */
   readonly pullRequest: PullRequestInfo | null;

@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   detectGitBranches,
   pullRequestInfo,
@@ -196,6 +196,43 @@ describe("readProjectCommits", () => {
     const { paseo, agentId } = paseoAt(dir);
     const commits = await readProjectCommits(paseo, agentId);
     expect(commits.ok && [commits.onBase, commits.commits.map((c) => c.subject)]).toEqual([true, ["m1", "root"]]);
+  });
+});
+
+describe("readProjectPullRequest for owner/repo#number", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("asks gh for that repository's pull request, with no checkout of it here", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "genui-pr-"));
+    dirs.push(dir);
+    const bin = join(dir, "bin");
+    const work = join(dir, "work");
+    mkdirSync(bin);
+    mkdirSync(work);
+    // A stand-in gh that records its arguments and answers like `gh pr view --json`.
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(dir, "args")}"\necho '{"number":12,"title":"Elsewhere","url":"https://github.com/acme/worker/pull/12","state":"OPEN","baseRefName":"main","headRefName":"feat/y"}'\n`,
+    );
+    chmodSync(join(bin, "gh"), 0o755);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    const { paseo, agentId } = paseoAt(work);
+    const result = await readProjectPullRequest(paseo, agentId, { repo: "acme/worker", number: 12 });
+    expect(result).toMatchObject({
+      ok: true,
+      lookup: "acme/worker#12",
+      pullRequest: { number: 12, title: "Elsewhere", baseRef: "main", headRef: "feat/y" },
+    });
+    const args = readFileSync(join(dir, "args"), "utf8").trim().split("\n");
+    expect(args.slice(0, 3)).toEqual(["pr", "view", "12"]);
+    expect(args.slice(-2)).toEqual(["--repo", "acme/worker"]);
+
+    // A URL's repository keeps its host for gh, and the card names it without github.com.
+    const fromUrl = await readProjectPullRequest(paseo, agentId, { repo: "github.com/acme/worker", number: 12 });
+    expect(fromUrl).toMatchObject({ ok: true, lookup: "acme/worker#12", pullRequest: { number: 12 } });
+    expect(readFileSync(join(dir, "args"), "utf8").trim().split("\n").slice(-2)).toEqual(["--repo", "github.com/acme/worker"]);
   });
 });
 
