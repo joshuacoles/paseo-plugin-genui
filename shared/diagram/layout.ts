@@ -1,4 +1,5 @@
 import type { Direction, Flowchart, FlowEdge, FlowNode } from "./flowchart";
+import type { ArrowHead, MessageStyle, NotePlacement, SequenceDiagram } from "./sequence";
 
 /**
  * Layered layout for a flowchart, computed here rather than in the renderer so
@@ -38,6 +39,7 @@ export interface FlowLayout {
 }
 
 const CHAR_WIDTH = 7.1;
+const NODE_FONT = 12;
 const LINE_HEIGHT = 17;
 const PADDING_X = 14;
 const PADDING_Y = 10;
@@ -356,6 +358,30 @@ const span = (x: number, y: number, width: number, height: number): Segment => (
 /* Sequence diagrams                                                            */
 /* -------------------------------------------------------------------------- */
 
+function isWideCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x11ff) ||
+    (cp >= 0x3130 && cp <= 0x318f) ||
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    (cp >= 0x2e80 && cp <= 0x9fff) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    cp >= 0x1f000
+  );
+}
+
+export function textWidth(text: string, fontSize: number): number {
+  let wide = 0;
+  let narrow = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (isWideCodePoint(cp)) wide += 1;
+    else narrow += 1;
+  }
+  return (wide + narrow * 0.6) * fontSize;
+}
+
 export interface SequenceColumn {
   id: string;
   label: string;
@@ -364,53 +390,167 @@ export interface SequenceColumn {
   width: number;
 }
 
-export interface SequenceRow {
-  y: number;
-  height: number;
-}
-
 export interface SequenceLayout {
-  columns: SequenceColumn[];
   rows: SequenceRow[];
-  headerHeight: number;
+  columns: SequenceColumn[];
   width: number;
+  /** An estimate until the drawing is measured: rows grow with the lines their text wraps to. */
   height: number;
 }
 
+/** `frames` is how many blocks (loop, alt…) are open around the row, so their sides run past it. */
+export type SequenceRow = { frames: number } & (
+  | { kind: "note"; text: string; left: number; width: number }
+  | {
+      kind: "message";
+      text: string;
+      left: number;
+      width: number;
+      self: boolean;
+      lineLeft: number;
+      lineWidth: number;
+      style: MessageStyle;
+      arrow: ArrowHead;
+      both: boolean;
+      pointsRight: boolean;
+      markerLeft: number;
+    }
+  | { kind: "block-start"; label: string; text: string }
+  | { kind: "block-branch"; label: string; text: string }
+  | { kind: "block-end" }
+);
+
+export const SEQUENCE_MARKER_SIZE = 10;
+/** How far each nested block's frame sits inside the one around it. */
+export const SEQUENCE_FRAME_INSET = 6;
+const SEQ_FONT = 11;
 const SEQ_ROW = 44;
 const SEQ_HEADER = 40;
 const SEQ_GAP = 40;
 const SEQ_MIN_COLUMN = 96;
+/** Text wider than this wraps rather than pushing the lifelines further apart. */
+const SEQ_MAX_LABEL = 200;
+const SEQ_LOOP = 24;
+const SEQ_NOTE_GAP = 8;
+
+const widestLine = (value: string, fontSize: number) =>
+  Math.ceil(Math.max(...value.split("\n").map((line) => textWidth(line, fontSize))));
 
 /**
  * Columns are sized to their own label, not to a shared width: one participant
- * called "Payment gateway" should not push every other column that wide.
+ * called "Payment gateway" should not push every other column that wide. The
+ * space between two neighbours grows to hold what is said between them.
  */
-export function layoutSequence(
-  participants: { id: string; label: string; actor: boolean }[],
-  eventCount: number,
-): SequenceLayout {
-  const columns: SequenceColumn[] = [];
-  let cursor = 0;
+export function layoutSequence({ participants, events }: SequenceDiagram): SequenceLayout {
+  const indexOf = new Map(participants.map((participant, index) => [participant.id, index]));
+  const labelWidth = (value: string) => Math.min(SEQ_MAX_LABEL, widestLine(value, SEQ_FONT));
+  const noteWidth = (value: string) => Math.max(64, labelWidth(value) + 14);
 
-  for (const participant of participants) {
-    const width = Math.max(SEQ_MIN_COLUMN, Math.round(participant.label.length * CHAR_WIDTH) + PADDING_X * 2);
-    columns.push({ ...participant, width, centerX: cursor + width / 2 });
-    cursor += width + SEQ_GAP;
+  // The least distance between lifeline i and the next one.
+  const reach = participants.map(() => 0);
+  const need = (index: number, distance: number) => {
+    if (index >= 0 && index < reach.length - 1) reach[index] = Math.max(reach[index], distance);
+  };
+  for (const event of events) {
+    if (event.kind === "message") {
+      const from = indexOf.get(event.from)!;
+      const to = indexOf.get(event.to)!;
+      if (Math.abs(from - to) === 1) need(Math.min(from, to), labelWidth(event.text) + SEQUENCE_MARKER_SIZE * 2);
+    } else if (event.kind === "note" && event.placement !== "over") {
+      const beside = indexOf.get(event.over[0])!;
+      need(event.placement === "right" ? beside : beside - 1, noteWidth(event.text) + SEQ_NOTE_GAP * 2);
+    }
   }
 
-  const rows = Array.from({ length: eventCount }, (_, index) => ({
-    y: SEQ_HEADER + index * SEQ_ROW,
-    height: SEQ_ROW,
-  }));
+  const columns: SequenceColumn[] = [];
+  for (const participant of participants) {
+    const width = Math.max(SEQ_MIN_COLUMN, widestLine(participant.label, NODE_FONT) + PADDING_X * 2);
+    const previous = columns.at(-1);
+    const centerX = previous
+      ? previous.centerX + Math.max(previous.width / 2 + SEQ_GAP + width / 2, reach[columns.length - 1])
+      : width / 2;
+    columns.push({ ...participant, width, centerX });
+  }
+
+  const centers = new Map(columns.map((col) => [col.id, col.centerX]));
+  const widths = new Map(columns.map((col) => [col.id, col.width]));
+  let frames = 0;
+  let deepest = 0;
+  const rows: SequenceRow[] = [];
+  for (const event of events) {
+    if (event.kind === "block-start") {
+      frames += 1;
+      deepest = Math.max(deepest, frames);
+      rows.push({ ...event, frames });
+    } else if (event.kind === "block-branch") {
+      rows.push({ ...event, frames });
+    } else if (event.kind === "block-end") {
+      rows.push({ kind: "block-end", frames });
+      frames -= 1;
+    } else if (event.kind === "note") {
+      rows.push({ kind: "note", text: event.text, frames, ...placeNote(event, centers, noteWidth(event.text)) });
+    } else {
+      const from = centers.get(event.from)!;
+      const to = centers.get(event.to)!;
+      const self = event.from === event.to;
+      const span = Math.abs(to - from);
+      const width = self ? Math.max(widths.get(event.from)!, labelWidth(event.text) + 6) : span;
+      const left = self ? from - width / 2 : Math.min(from, to);
+      const pointsRight = to > from;
+      let markerLeft = pointsRight ? span - SEQUENCE_MARKER_SIZE : 0;
+      if (event.arrow === "cross") markerLeft = (pointsRight ? span : 0) - SEQUENCE_MARKER_SIZE / 2;
+      rows.push({
+        kind: "message",
+        text: event.text,
+        frames,
+        left,
+        width,
+        self,
+        lineLeft: self ? from - left : 0,
+        lineWidth: self ? SEQ_LOOP : span,
+        style: event.style,
+        arrow: event.arrow,
+        both: event.both === true,
+        pointsRight,
+        markerLeft,
+      });
+    }
+  }
+
+  // Notes and self-messages can reach past the outer columns, and frames run outside everything:
+  // the canvas grows to hold them, and what is drawn shifts right by as much as grew on the left.
+  const last = columns.at(-1);
+  let start = 0;
+  let end = last ? last.centerX + last.width / 2 : 0;
+  for (const row of rows) {
+    if (row.kind !== "note" && row.kind !== "message") continue;
+    start = Math.min(start, row.left);
+    end = Math.max(end, row.left + row.width);
+  }
+  const margin = deepest > 0 ? (deepest + 1) * SEQUENCE_FRAME_INSET : 0;
+  const shift = margin - start;
 
   return {
-    columns,
-    rows,
-    headerHeight: SEQ_HEADER,
-    width: Math.max(0, cursor - SEQ_GAP),
-    height: SEQ_HEADER + eventCount * SEQ_ROW + 12,
+    columns: columns.map((col) => ({ ...col, centerX: col.centerX + shift })),
+    rows: rows.map((row) => (row.kind === "note" || row.kind === "message" ? { ...row, left: row.left + shift } : row)),
+    width: end - start + margin * 2,
+    height: SEQ_HEADER + events.length * SEQ_ROW + 12,
   };
+}
+
+function placeNote(
+  note: { placement: NotePlacement; over: string[] },
+  centers: ReadonlyMap<string, number>,
+  width: number,
+): { left: number; width: number } {
+  const over = note.over.map((id) => centers.get(id)!);
+  const first = Math.min(...over);
+  const final = Math.max(...over);
+  if (note.placement === "left") return { left: first - SEQ_NOTE_GAP - width, width };
+  if (note.placement === "right") return { left: first + SEQ_NOTE_GAP, width };
+  // Over several lifelines, the note covers all of them.
+  const across = Math.max(width, first === final ? 0 : final - first + PADDING_X * 2);
+  return { left: (first + final) / 2 - across / 2, width: across };
 }
 
 /* -------------------------------------------------------------------------- */

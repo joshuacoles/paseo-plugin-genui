@@ -4,14 +4,18 @@ import React, { useMemo, useState } from "react";
 import { LayoutChangeEvent, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { parseFlowchart, type Flowchart, type NodeShape } from "../../shared/diagram/flowchart";
 import {
+  SEQUENCE_FRAME_INSET,
+  SEQUENCE_MARKER_SIZE,
   layoutFlowchart,
   layoutSequence,
   type FlowLayout,
+  type SequenceLayout,
+  type SequenceRow,
   type LaidOutEdge,
   type LaidOutNode,
 } from "../../shared/diagram/layout";
-import { parseSequence, type SeqEvent, type SequenceDiagram } from "../../shared/diagram/sequence";
-import { fitRowZoom, zoomIn, zoomOut, type Size } from "../../shared/diagram/zoom";
+import { parseSequence, type ArrowHead, type MessageStyle } from "../../shared/diagram/sequence";
+import { fitRowZoom, zoomIn, zoomOut } from "../../shared/diagram/zoom";
 import { detailFor, parseDetails, type DiagramDetail } from "../../shared/logic/explain-logic";
 import { isNode, text, type Props } from "../../shared/logic/values";
 import { MarkdownText } from "../markdown";
@@ -23,7 +27,7 @@ const MIN_MEASURABLE = 120;
 
 type ParsedDiagram =
   | { kind: "flow"; layout: FlowLayout; skipped: Flowchart["skipped"] }
-  | { kind: "sequence"; diagram: SequenceDiagram; size: Size }
+  | { kind: "sequence"; layout: SequenceLayout }
   | { kind: "unsupported" };
 
 type DrawableDiagram = Exclude<ParsedDiagram, { kind: "unsupported" }>;
@@ -35,16 +39,9 @@ function parseDiagram(source: string): ParsedDiagram {
   }
   const sequence = parseSequence(source);
   if (sequence && sequence.participants.length > 0) {
-    const box = layoutSequence(sequence.participants, sequence.events.length);
-    return { kind: "sequence", diagram: sequence, size: { width: box.width, height: box.height } };
+    return { kind: "sequence", layout: layoutSequence(sequence) };
   }
   return { kind: "unsupported" };
-}
-
-function naturalSize(parsed: DrawableDiagram): Size {
-  return parsed.kind === "flow"
-    ? { width: parsed.layout.width, height: parsed.layout.height }
-    : parsed.size;
 }
 
 export function Diagram({ props }: { props: Props }) {
@@ -56,6 +53,7 @@ export function Diagram({ props }: { props: Props }) {
   const [showCode, setShowCode] = useState(false);
   const [popped, setPopped] = useState(false);
   const [available, setAvailable] = useState(0);
+  const [sequenceHeight, setSequenceHeight] = useState<number>();
   const [zoom, setZoom] = useState(1);
 
   if (parsed.kind === "unsupported") {
@@ -76,13 +74,14 @@ export function Diagram({ props }: { props: Props }) {
     );
   }
 
-  const natural = naturalSize(parsed);
+  const natural = parsed.layout;
   const baseScale = available > MIN_MEASURABLE ? Math.min(1.15, Math.max(0.55, available / natural.width)) : 1;
   const fitZoom = fitRowZoom(baseScale, natural.width, available);
   const scale = baseScale * zoom;
+  const height = parsed.kind === "sequence" ? sequenceHeight ?? natural.height : natural.height;
   const box = {
-    width: Math.max(1, Math.floor(natural.width * scale)),
-    height: Math.max(1, Math.floor(natural.height * scale)),
+    width: Math.ceil(natural.width * scale),
+    height: Math.ceil(height * scale),
   };
 
   const onLayout = (e: LayoutChangeEvent) => {
@@ -179,9 +178,10 @@ export function Diagram({ props }: { props: Props }) {
         <ScrollView horizontal showsHorizontalScrollIndicator={!compact}>
           <View style={box}>
             <View
+              onLayout={parsed.kind === "sequence" ? (event) => setSequenceHeight(event.nativeEvent.layout.height) : undefined}
               style={{
                 width: natural.width,
-                height: natural.height,
+                flexShrink: 0,
                 transform: [{ scale }],
                 transformOrigin: "top left",
               }}
@@ -273,8 +273,7 @@ function Drawing({
   }
   return (
     <SequenceView
-      diagram={parsed.diagram}
-      size={parsed.size}
+      layout={parsed.layout}
       theme={theme}
       details={details}
       selectedKey={selectedKey}
@@ -443,110 +442,304 @@ function EdgeView({ edge, theme }: { edge: LaidOutEdge; theme: PluginTheme }) {
 }
 
 function SequenceView({
-  diagram,
-  size,
+  layout,
   theme,
   details,
   selectedKey,
   onSelectDetail,
 }: {
-  diagram: SequenceDiagram;
-  size: Size;
+  layout: SequenceLayout;
   theme: PluginTheme;
   details: readonly DiagramDetail[];
   selectedKey: string | null;
   onSelectDetail(detail: DiagramDetail): void;
 }) {
-  const box = layoutSequence(diagram.participants, diagram.events.length);
-  const centerById = new Map(box.columns.map((col) => [col.id, col.centerX]));
+  const { columns, width, rows } = layout;
+  const { accent, border, surface2, foreground } = theme.colors;
 
   return (
-    <View style={{ width: size.width, height: size.height }}>
-      {box.columns.map((col) => {
-        const detail = detailFor(details, col.id, col.label);
-        return (
-        <React.Fragment key={col.id}>
-          <View
-            style={{
-              position: "absolute",
-              left: col.centerX - 1,
-              top: box.headerHeight,
-              width: 1.5,
-              height: size.height - box.headerHeight,
-              backgroundColor: theme.colors.border,
-            }}
-          />
-          <Pressable
-            // A participant with details opens them, as a flowchart's node does.
-            disabled={detail === null}
-            onPress={() => {
-              if (detail) onSelectDetail(detail);
-            }}
-            style={{
-              position: "absolute",
-              left: col.centerX - col.width / 2,
-              top: 4,
-              width: col.width,
-              height: box.headerHeight - 8,
-              borderRadius: 6,
-              borderWidth: detail === null ? 1 : detail.key === selectedKey ? 2 : 1.5,
-              borderColor: detail === null ? theme.colors.border : theme.colors.accent,
-              backgroundColor: theme.colors.surface2,
-              alignItems: "center",
-              justifyContent: "center",
-              paddingHorizontal: 6,
-            }}
-          >
-            <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
-              {col.label}
-            </Text>
-          </Pressable>
-        </React.Fragment>
-        );
-      })}
-      {diagram.events.map((ev: SeqEvent, idx: number) => {
-        const row = box.rows[idx];
-        const y = (row?.y ?? box.headerHeight) + 20;
-        if (ev.kind === "note") {
-          const firstId = ev.over[0] ?? "";
-          const cx = centerById.get(firstId) ?? 60;
+    <View style={{ width, paddingBottom: 12 }}>
+      <View style={{ flexDirection: "row", paddingVertical: 4 }}>
+        {columns.map((col, index) => {
+          const detail = detailFor(details, col.id, col.label);
+          const previous = columns[index - 1];
           return (
-            <View
-              key={idx}
+            <Pressable
+              key={col.id}
+              // A participant with details opens them, as a flowchart's node does.
+              disabled={detail === null}
+              onPress={() => {
+                if (detail) onSelectDetail(detail);
+              }}
               style={{
-                position: "absolute",
-                left: Math.max(0, cx - 60),
-                top: y - 12,
-                width: 120,
-                padding: 4,
-                borderRadius: 4,
-                backgroundColor: theme.colors.surface2,
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: theme.colors.border,
+                marginLeft: col.centerX - col.width / 2 - (previous ? previous.centerX + previous.width / 2 : 0),
+                width: col.width,
+                minHeight: 32,
+                borderRadius: 6,
+                borderWidth: detail === null ? 1 : detail.key === selectedKey ? 2 : 1.5,
+                borderColor: detail === null ? border : accent,
+                backgroundColor: surface2,
+                justifyContent: "center",
+                padding: 6,
               }}
             >
-              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, textAlign: "center" }}>
-                {ev.text}
+              <Text style={{ color: foreground, fontSize: 12, fontWeight: "600", textAlign: "center" }}>
+                {col.label}
               </Text>
-            </View>
+            </Pressable>
           );
-        }
-        const x1 = centerById.get(ev.from) ?? 0;
-        const x2 = centerById.get(ev.to) ?? 0;
-        const left = Math.min(x1, x2);
-        const width = Math.max(20, Math.abs(x2 - x1));
-        return (
-          <View key={idx} style={{ position: "absolute", left, top: y - 14, width }}>
-            <Text
-              numberOfLines={1}
-              style={{ color: theme.colors.foreground, fontSize: 11, textAlign: "center", marginBottom: 2 }}
-            >
-              {ev.text}
-            </Text>
-            <View style={{ height: 1.5, backgroundColor: theme.colors.accent }} />
+        })}
+      </View>
+      <View>
+        {columns.map((col) => (
+          <View
+            key={col.id}
+            style={{
+              position: "absolute",
+              left: col.centerX - 0.75,
+              top: 0,
+              bottom: 0,
+              width: 1.5,
+              backgroundColor: border,
+            }}
+          />
+        ))}
+        {rows.map((row, index) => (
+          <View key={index}>
+            <SequenceFrames row={row} color={border} />
+            <SequenceRowView row={row} canvas={width} theme={theme} />
           </View>
-        );
-      })}
+        ))}
+      </View>
     </View>
+  );
+}
+
+/**
+ * The frames around a row. Heights are only known once text has wrapped, so a block's frame is not
+ * one box: each row inside draws its stretch of the sides, and the first and last rows its ends.
+ */
+function SequenceFrames({ row, color }: { row: SequenceRow; color: string }) {
+  return Array.from({ length: row.frames }, (_, depth) => {
+    const innermost = depth === row.frames - 1;
+    const opens = innermost && row.kind === "block-start";
+    const closes = innermost && row.kind === "block-end";
+    return (
+      <View
+        key={depth}
+        style={{
+          position: "absolute",
+          left: depth * SEQUENCE_FRAME_INSET,
+          right: depth * SEQUENCE_FRAME_INSET,
+          top: opens ? 6 : 0,
+          bottom: closes ? 6 : 0,
+          borderColor: color,
+          borderLeftWidth: 1,
+          borderRightWidth: 1,
+          borderTopWidth: opens ? 1 : 0,
+          borderBottomWidth: closes ? 1 : 0,
+        }}
+      />
+    );
+  });
+}
+
+function SequenceRowView({ row, canvas, theme }: { row: SequenceRow; canvas: number; theme: PluginTheme }) {
+  const { accent, border, surface1, surface2, foreground, foregroundMuted } = theme.colors;
+  if (row.kind === "block-end") return <View style={{ height: 14 }} />;
+  if (row.kind === "block-start" || row.kind === "block-branch") {
+    const inset = (row.frames - 1) * SEQUENCE_FRAME_INSET;
+    return (
+      <View style={{ marginHorizontal: inset, paddingTop: 6 }}>
+        {row.kind === "block-branch" ? <StyledLine length={canvas - inset * 2} style="dashed" color={border} thickness={1} /> : null}
+        <Text
+          style={{
+            alignSelf: "flex-start",
+            margin: 1,
+            paddingHorizontal: 6,
+            paddingVertical: 3,
+            backgroundColor: surface2,
+            color: foregroundMuted,
+            fontSize: 10.5,
+          }}
+        >
+          <Text style={{ color: foreground, fontWeight: "600" }}>{row.label}</Text>
+          {row.text ? ` ${row.text}` : ""}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <View
+      style={{ marginLeft: row.left, width: row.width, minHeight: 44, paddingVertical: 6, justifyContent: "center" }}
+    >
+      {row.kind === "note" ? (
+        <View
+          style={{
+            padding: 4,
+            borderRadius: 4,
+            backgroundColor: surface2,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: border,
+          }}
+        >
+          <Text style={{ color: foregroundMuted, fontSize: 11, lineHeight: 15, textAlign: "center" }}>{row.text}</Text>
+        </View>
+      ) : (
+        <>
+          {row.text ? (
+            <Text
+              style={{
+                // Hides the lifelines the words would otherwise run across, but not the message's own two.
+                alignSelf: "center",
+                maxWidth: row.self ? row.width : row.width - 8,
+                backgroundColor: surface1,
+                paddingHorizontal: 3,
+                color: foreground,
+                fontSize: 11,
+                lineHeight: 15,
+                textAlign: "center",
+                marginBottom: 4,
+              }}
+            >
+              {row.text}
+            </Text>
+          ) : null}
+          {/* The margin keeps 1.5pt lines starting on whole pixels, in centred rows too, so they all look alike. */}
+          <View style={{ marginLeft: row.lineLeft, width: row.lineWidth, marginBottom: 1.5 }}>
+            <StyledLine length={row.lineWidth} style={row.style} color={accent} />
+            {row.self ? (
+              <>
+                <View style={{ alignSelf: "flex-end", height: 10.5 }}>
+                  <StyledLine length={10.5} style={row.style} color={accent} vertical />
+                </View>
+                <StyledLine length={row.lineWidth} style={row.style} color={accent} />
+              </>
+            ) : null}
+            {row.arrow !== "none" ? (
+              <SequenceMarkerAt left={row.markerLeft} pointsRight={row.pointsRight} arrow={row.arrow} color={accent} />
+            ) : null}
+            {row.both && !row.self ? (
+              <SequenceMarkerAt
+                left={row.lineWidth - SEQUENCE_MARKER_SIZE - row.markerLeft}
+                pointsRight={!row.pointsRight}
+                arrow="filled"
+                color={accent}
+              />
+            ) : null}
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
+const DASH = 5;
+const DASH_GAP = 4;
+
+/**
+ * A solid or dashed line of a known length. Dashes are Views, not `borderStyle: "dashed"`:
+ * iOS only draws that when all four sides match.
+ */
+function StyledLine({
+  length,
+  style,
+  color,
+  vertical = false,
+  thickness = 1.5,
+}: {
+  length: number;
+  style: MessageStyle;
+  color: string;
+  vertical?: boolean;
+  thickness?: number;
+}) {
+  const size = (along: number) =>
+    vertical ? { width: thickness, height: along } : { width: along, height: thickness };
+  if (style === "solid") return <View style={{ ...size(length), backgroundColor: color }} />;
+  const dashes = Math.ceil(length / (DASH + DASH_GAP));
+  return (
+    <View style={{ ...size(length), flexDirection: vertical ? "column" : "row", gap: DASH_GAP, overflow: "hidden" }}>
+      {Array.from({ length: dashes }, (_, index) => (
+        <View key={index} style={{ ...size(DASH), flexShrink: 0, backgroundColor: color }} />
+      ))}
+    </View>
+  );
+}
+
+function SequenceMarkerAt({
+  left,
+  pointsRight,
+  arrow,
+  color,
+}: {
+  left: number;
+  pointsRight: boolean;
+  arrow: Exclude<ArrowHead, "none">;
+  color: string;
+}) {
+  return (
+    <View
+      style={{
+        position: "absolute",
+        bottom: -4.25,
+        left,
+        width: SEQUENCE_MARKER_SIZE,
+        height: 10,
+        transform: [{ scaleX: pointsRight ? 1 : -1 }],
+      }}
+    >
+      <SequenceMarker arrow={arrow} color={color} />
+    </View>
+  );
+}
+
+function SequenceMarker({ arrow, color }: { arrow: Exclude<ArrowHead, "none">; color: string }) {
+  if (arrow === "filled") {
+    return (
+      <View
+        style={{
+          width: 0,
+          height: 0,
+          borderLeftWidth: SEQUENCE_MARKER_SIZE,
+          borderTopWidth: 5,
+          borderBottomWidth: 5,
+          borderColor: "transparent",
+          borderLeftColor: color,
+        }}
+      />
+    );
+  }
+  if (arrow === "async") {
+    return (
+      <View
+        style={{
+          width: 8,
+          height: 8,
+          marginTop: 1,
+          borderTopWidth: 2,
+          borderRightWidth: 2,
+          borderColor: color,
+          transform: [{ rotate: "45deg" }],
+        }}
+      />
+    );
+  }
+  return (
+    <>
+      {["45deg", "-45deg"].map((rotate) => (
+        <View
+          key={rotate}
+          style={{
+            position: "absolute",
+            top: 4,
+            width: SEQUENCE_MARKER_SIZE,
+            height: 2,
+            backgroundColor: color,
+            transform: [{ rotate }],
+          }}
+        />
+      ))}
+    </>
   );
 }
